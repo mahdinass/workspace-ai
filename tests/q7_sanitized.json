@@ -1,0 +1,134 @@
+{
+  "planning": {
+    "sha256": "0fcf70905e111b084113fbd1d3bc7874414a74530da29a469be1f4d988e9b5cb",
+    "chars": 2517,
+    "response": [
+      {
+        "id": "alpha",
+        "role": "checker",
+        "needs": [],
+        "capability": "qualify-claude",
+        "context_chars": 6000,
+        "complexity": 1
+      },
+      {
+        "id": "beta",
+        "role": "checker",
+        "needs": [],
+        "capability": "qualify-agy",
+        "context_chars": 6000,
+        "complexity": 1
+      },
+      {
+        "id": "merge",
+        "role": "integrator",
+        "needs": [
+          "alpha",
+          "beta"
+        ],
+        "capability": "qualify-codex",
+        "context_chars": 6000,
+        "complexity": 1
+      }
+    ]
+  },
+  "alpha": {
+    "sha256": "af77530e71cf73010233a819bd272a84b99615fcc35865772ef5c83f338e0d2a",
+    "chars": 1693,
+    "response": [
+      {
+        "id": "alpha",
+        "role": "checker",
+        "needs": [],
+        "capability": "qualify-claude",
+        "complexity": 1,
+        "context_chars": 6000
+      },
+      {
+        "id": "beta",
+        "role": "checker",
+        "needs": [],
+        "capability": "qualify-agy",
+        "complexity": 1,
+        "context_chars": 6000
+      },
+      {
+        "id": "merge",
+        "role": "integrator",
+        "needs": [
+          "alpha",
+          "beta"
+        ],
+        "capability": "qualify-codex",
+        "complexity": 1,
+        "context_chars": 6000
+      }
+    ]
+  },
+  "merge": {
+    "sha256": "7a3733ecc6da60461a51119c5c57cc70fbbc1c921bf1b4566954d9e218e81f46",
+    "chars": 1889,
+    "response": [
+      {
+        "id": "alpha",
+        "role": "checker",
+        "needs": [],
+        "capability": "qualify-claude",
+        "complexity": 1,
+        "context_chars": 6000
+      },
+      {
+        "id": "beta",
+        "role": "checker",
+        "needs": [],
+        "capability": "qualify-agy",
+        "complexity": 1,
+        "context_chars": 6000
+      },
+      {
+        "id": "merge",
+        "role": "integrator",
+        "needs": [
+          "alpha",
+          "beta"
+        ],
+        "capability": "qualify-codex",
+        "complexity": 1,
+        "context_chars": 6000
+      }
+    ]
+  },
+  "verification": {
+    "sha256": "711a0a543ac9a412add496a85c3d7de09ecd7da4b2756b711f7df6ac6b2968e3",
+    "chars": 1656,
+    "response": [
+      {
+        "id": "alpha",
+        "role": "checker",
+        "needs": [],
+        "capability": "qualify-claude",
+        "complexity": 1,
+        "context_chars": 6000
+      },
+      {
+        "id": "beta",
+        "role": "checker",
+        "needs": [],
+        "capability": "qualify-agy",
+        "complexity": 1,
+        "context_chars": 6000
+      },
+      {
+        "id": "merge",
+        "role": "integrator",
+        "needs": [
+          "alpha",
+          "beta"
+        ],
+        "capability": "qualify-codex",
+        "complexity": 1,
+        "context_chars": 6000
+      }
+    ]
+  }
+}

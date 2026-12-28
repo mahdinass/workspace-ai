@@ -1,0 +1,8 @@
+[project]
+name="workspace-desktop"
+version="0.1.0"
+requires-python="==3.14.*"
+dependencies=["windows-mcp==0.9.1"]
+[tool.uv]
+package=false
+environments=["sys_platform == 'win32' and platform_machine == 'AMD64'"]

@@ -1,0 +1,79 @@
+{
+  "resources": {
+    "models": [],
+    "datasets": [],
+    "references": []
+  },
+  "capabilities": {
+    "agents": [],
+    "skills": [],
+    "mcp_servers": [],
+    "tools": []
+  },
+  "classification": {
+    "sensitivity": "unclassified",
+    "agent_access": "restricted"
+  },
+  "constraints": [],
+  "entrypoints": {
+    "overview": "README.md",
+    "objectives": "OBJECTIVES.md",
+    "instructions": "AGENTS.md"
+  },
+  "schema_version": 2,
+  "project": {
+    "id": "{{PROJECT_ID}}",
+    "name": "{{PROJECT_NAME}}",
+    "root": ".",
+    "domain": "{{DOMAIN}}"
+  },
+  "objectives": {
+    "problem_definition": "{{PROBLEM}}",
+    "desired_outcome": "{{OUTCOME}}",
+    "acceptance_criteria": [
+      "{{CRITERION}}"
+    ]
+  },
+  "execution": {
+    "concurrency": 2,
+    "project_runs": 16,
+    "task_runs": 2,
+    "retries": 1,
+    "iterations": 3,
+    "timeout_seconds": 600,
+    "context_chars": 12000,
+    "free_ram_mib": 3072,
+    "provider_runs": {},
+    "heavy_projects": 1,
+    "autonomy": "GUIDED"
+  },
+  "models": {
+    "authentication": "subscription_only",
+    "routing": "adaptive"
+  },
+  "memory": {
+    "project_scope": false,
+    "domain_scope": false,
+    "global_scope": false,
+    "retrieval_budget": 8
+  },
+  "permissions": {
+    "readable_paths": [
+      "."
+    ],
+    "writable_paths": [],
+    "terminal": [],
+    "external_services": [],
+    "browser": false,
+    "desktop": false,
+    "credentials": false,
+    "publish": false,
+    "install": false
+  },
+  "verification": {
+    "tests": [],
+    "independent_review": true,
+    "evidence_required": true,
+    "final_human_approval": true
+  }
+}

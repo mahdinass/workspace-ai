@@ -1,0 +1,297 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Workspace AI · Control room</title>
+<style>
+*{box-sizing:border-box}body{margin:auto;background:#101820;color:#edf3f8;font:15px/1.55 system-ui;max-width:1180px;padding:3vw}h1,h2,p{margin:.45em 0}h2{font-size:18px}small,label{color:#9fbdcc}small{letter-spacing:.12em;font-weight:bold}section,details{background:#192733;padding:18px;border-radius:14px;margin:14px 0}button,input,select,textarea{padding:10px 12px;border-radius:8px;border:1px solid #34505e;background:#10202b;color:inherit;font:inherit;max-width:100%}button{cursor:pointer;background:#274153}button:hover{border-color:#baf4dc}button.ok{background:#9fe6ca;color:#132831}button.stop{background:#712e36}button:disabled{opacity:.45;cursor:default}textarea{width:100%;font:14px/1.5 Consolas,monospace}pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:370px;overflow:auto}label{display:grid;gap:4px;margin:8px 0}.bar{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.grow{flex:1}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(400px,100%),1fr));gap:16px}.tag{color:#ffd19e}summary{cursor:pointer;font-weight:600}#alert{color:#ffbc9c;position:sticky;top:0;background:#101820;z-index:1}.node{padding:12px;background:#213f4b;border-left:3px solid #97e4c9;border-radius:6px;margin:6px;min-width:120px;max-width:260px;overflow-wrap:anywhere}#graph{display:block}.edge{font-size:26px;color:#90c9cd}#events article{border-top:1px solid #34505e;padding:8px 0;overflow-wrap:anywhere}#events{max-height:480px;overflow:auto}#events pre{margin:4px 0}#approval{border-left:4px solid #ffc88a;padding:0 12px}a{color:#9fe6ca}
+[hidden]{display:none!important}body{max-width:1500px;padding:24px 3vw;background:#0e151e;color:#e4ecf5}h1{font-size:24px}h2{margin-bottom:12px}h3{font-size:15px;color:#acbed4}section,details{background:#172331;border:1px solid #2b3b50;border-radius:10px}button{cursor:pointer}button:disabled{cursor:default}button:hover:enabled{background:#38546c;color:white}button.ok{font-weight:600}input,select,textarea{min-width:0;width:100%}.bar input,.bar select{width:auto}#layout{display:grid;grid-template-columns:185px minmax(0,1fr);gap:24px}nav{position:sticky;top:14px;align-self:start;display:grid;gap:5px}nav button{text-align:left;border-color:transparent;background:none;color:#b6c8dc}nav .selected{background:#204541;color:#a2f6d8;border-color:#397467}#stats,.fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(170px,100%),1fr));gap:12px}.stat{padding:14px;background:#1a293b;border-radius:9px}.stat b{display:block;font-size:22px}.line{border-bottom:1px solid #304256;padding:10px 0;white-space:pre-wrap;overflow-wrap:anywhere}.line strong{color:#9ce4cf}#alert{z-index:4}#workspace{min-width:0}.network{position:relative;overflow:auto;max-height:480px;background:#101c2a;border-radius:8px}.network svg{position:absolute;top:0;left:0}.network button{position:absolute;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left;width:174px;height:52px}.network button.active{border:2px solid #9ce4cf;background:#214b4b}.network p{padding:16px}#events{max-height:570px}details details{background:#111c28}pre{font:14px/1.55 system-ui}#scope{display:flex;gap:12px}#scope label{flex:1}#scope select{width:100%}label:has(input[type=checkbox]){display:flex;align-items:center}input[type=checkbox]{width:auto;accent-color:#81d4bb}fieldset{border:none;padding:0;margin:0;min-width:0}#health{font-size:13px}#alert:empty{display:none}#alert{padding:8px} @media(max-width:850px){#layout{display:block}nav{position:static;display:flex;flex-wrap:wrap}#scope{display:grid;gap:0}.grid{display:block}}
+</style>
+<header class=bar><div class=grow><small>WORKSPACE AI / LOCAL</small><h1>Control room</h1></div><a href="/">← Workspace</a><strong id=gate class=tag>Execution locked</strong></header>
+<div id=alert role=status></div>
+<section class=bar><input type=password autocomplete=off id=key placeholder="Session passphrase"><button class=ok id=login>Connect</button><button id=lock>Lock</button><span id=health class=grow></span><button class=stop id=stop>Emergency stop</button></section>
+<main hidden id=app>
+<div id=layout><nav><button id=view0>Overview</button><button id=view1>Projects</button><button id=view2>Live Execution</button><button id=view3>Coordinator</button><button id=view4>Memory</button><button id=view5>Models & Usage</button><button id=view6>Approvals</button><button id=view7>Settings</button></nav><div id=workspace>
+<div id=scope><label>Project<select id=project></select></label><label>Run<select id=run></select></label></div>
+<h1 id=heading></h1>
+<div data-page=0>
+<div id=stats></div>
+<section><div class=bar><h2 class=grow>Recent runs</h2><button id=setup class=ok>Configure project</button></div><div id=recent></div></section>
+<section><h2>Session access</h2>
+<div class=grid><div><strong style="color:#9fe6ca">Available</strong>
+<p>Configure and validate projects · Inspect local resources · Check provider sign-in and catalogs</p>
+<div id=dbstate></div></div><div><strong class=tag>Restricted</strong>
+<p id=access></p><p>Hindsight generative inference is disabled. Desktop input requires exclusive control and approval.</p></div></div>
+<small>UNVERIFIED</small> · Paid fallback settings, live model behavior and real desktop input. CLI sign-in does not verify billing.
+<p id=managed hidden>Close this window to stop. Refreshing restores your selection. Locking requires restarting with Start.cmd.</p></section></div>
+<div data-page=1><section><div class=bar><button id=new class=ok>New configuration</button><button id=load>Inspect project</button></div>
+<p>Validate your settings before registration. Inspecting a saved manifest is read-only.</p>
+<details id=config><summary>Objectives, limits & permissions</summary><fieldset id=editor><div class=grid><div><label>Project ID<input id=pid></label><label>Name<input id=name></label><label>Domain<input id=domain></label><label>Problem<textarea id=problem rows=3></textarea></label><label>Desired outcome<textarea id=outcome rows=3></textarea></label><label>Acceptance criteria · one per line<textarea id=criteria rows=4></textarea></label><label>Autonomy<select id=mode><option>MANUAL</option><option>GUIDED</option><option>AUTONOMOUS</option><option>HIGH_AUTONOMY</option></select></label></div><div id=basics></div></div><div id=fields></div></fieldset>
+<details><summary>Advanced JSON inspection</summary><pre id=advanced></pre></details><div class=bar><button id=validate>Validate</button><button id=create>Create new project</button><span id=valid></span></div></details></section></div>
+<div data-page=2><section><div class=bar><button class=ok id=start>Start reviewed run</button><button id=pause>Pause</button><button id=resume>Resume</button><button id=cancel class=stop>Cancel</button><strong class=tag id=phase></strong></div>
+<h2>Task dependencies</h2><div id=graph><div class=network id=tasks></div></div><div id=focus></div></section>
+<div class=grid><section><h2>Validation & budgets</h2><pre id=reliability></pre><h2>Activity & handoffs</h2><div id=events></div></section><section><h2>Evidence & deliverables</h2><div id=evidence></div><button id=report>Run report</button><pre id=summary></pre></section></div></div>
+<div data-page=3><section><h2>Coordinator</h2><div style="white-space:pre-wrap" id=conversation></div><textarea id=question rows=2 placeholder="Project question"></textarea><button id=chat>Send via approved provider</button><pre id=answer></pre></section></div>
+<div data-page=4><details open><summary>Scoped memory & reviewed notes</summary><div class=bar><input id=query placeholder="Search authorized memory"><input id=taskScope placeholder="Optional task ID"><button id=recall>Search</button><p>Search requires a memory grant for this project. A running database alone grants no access.</p></div><h2>Knowledge graph</h2><p>Matching records connect to their stored entities and evidence references.</p><div class=network id=knowledge><p>Search an authorized bank to view connections.</p></div><div id=memoryDetail></div><div id=hits></div><details><summary>Manual record or Markdown export</summary><label>Selected memory record (JSON) or reviewed Markdown<textarea id=record rows=6></textarea></label><button id=retain>Retain</button> <button id=promote>Promote verified record</button> <button id=export>Export selected Markdown</button></details></details></div>
+<div data-page=5><section><h2>Provider availability</h2><div id=catalog></div><p>Catalog presence does not establish included usage. Unknown quotas remain unverified.</p><div class=bar><select id=provider><option>claude</option><option>codex</option><option>agy</option></select><button id=discover>Refresh selected provider</button></div></section><section><h2>Selected run usage</h2><div style="white-space:pre-wrap" id=usage></div></section></div>
+<div data-page=6><section><h2>Waiting runs</h2><div id=waiting></div><div id=approval hidden><pre id=stage></pre><button id=approve class=ok>Approve stage</button> <button id=reject>Reject</button></div><h2>Action requests</h2><div id=decisions></div></section><section><h2>Unresolved operations</h2><pre id=pending></pre><button id=reconcile>Resolve an operation</button></section></div>
+<div data-page=7><section><h2>Local dependency files</h2><div id=dependencies></div><p>Provider access and memory scopes require an operator grant. Desktop control remains exclusive and supervised.</p></section>
+<details open><summary>Routing policy & revisions</summary><div class=bar><input id=category placeholder="Task category"><button id=rollback>Restore revision</button><button id=history>Policy history</button><button id=recommend>Review recommendations</button></div><pre id=profiles></pre><div id=policies></div></details></div>
+</div></div></main><script>
+'use strict';
+const $=id=>document.getElementById(id),json=x=>JSON.stringify(x,null,2),show=(id,s)=>$(id).textContent=s;
+let secret='',timer,editing=false,fetching=false;
+async function api(path,body){
+ const headers={Authorization:'Bearer '+secret};
+ if(body)headers['Content-Type']='application/json';
+ const r=await fetch(path,{headers,method:body?'POST':'GET',body:body?JSON.stringify(body):undefined});
+ if(!r.ok){let e=await r.json().catch(()=>({}));throw Error(e.detail||'Request rejected '+r.status)}
+ return r.json()
+}
+const cmd=(op,options={})=>api('/command',{op,project:$('project').value,...options});
+function click(id,f){$(id).onclick=async()=>{show('alert','');$(id).disabled=true;try{await f()}catch(e){show('alert',e.message)}finally{$(id).disabled=false;if(secret&&!$('app').hidden)await refresh().catch(()=>{})}}}
+function options(id,items,empty){
+ const list=$(id),old=list.value;
+ if(list.dataset.v===json(items))return;
+ list.dataset.v=json(items);list.replaceChildren();
+ if(!items.length)list.add(new Option(empty,''));
+ for(const [key,name] of items)list.add(new Option(name,key));
+ if(items.some(x=>x[0]===old))list.value=old
+}
+function child(parent,tag,text,cls=''){const n=document.createElement(tag);n.className=cls;n.textContent=text;parent.append(n);return n}
+const pages=[...document.querySelectorAll('[data-page]')];
+function view(i){
+ if(!pages[i])i=0;
+ pages.forEach((p,j)=>{p.hidden=i!==j;$('view'+j).classList.toggle('selected',j===i)});
+ show('heading',$('view'+i).textContent);sessionStorage.setItem('view',i);
+}
+pages.forEach((p,i)=>click('view'+i,()=>view(i)));
+const label=s=>s.replaceAll('_',' ').replace(/^./,x=>x.toUpperCase());
+function readable(o,level=0){
+ if(o===null||o===undefined)return 'Unknown';
+ if(typeof o!=='object')return String(o);
+ return Object.entries(o).map(([k,v])=>'  '.repeat(level)+(Array.isArray(o)?'• ':label(k)+' · ')+(v&&typeof v==='object'?'\n':'')+readable(v,level+1)).join('\n')||'None'
+}
+function inspect(id,o){
+ const root=$(id);root.replaceChildren();
+ child(root,'div',readable(o),'line');
+ const d=child(root,'details','');child(d,'summary','Inspect JSON');child(d,'pre',json(o))
+}
+function draw(id,nodes,edges,detail){
+ const root=$(id),stamp=json([nodes,edges]);
+ if(root.dataset.stamp===stamp)return;
+ root.dataset.stamp=stamp;root.replaceChildren();show(detail,'');
+ if(!nodes.length){root.style.height='auto';child(root,'p',id==='tasks'?'No recorded tasks for this run.':'No matching records.');return}
+ const levels=new Map(),pos=new Map(),ns='http://www.w3.org/2000/svg';
+ const svg=document.createElementNS(ns,'svg');root.append(svg);
+ for(const [key,title,col,value] of nodes){
+  const row=levels.get(col)||0;levels.set(col,row+1);
+  const x=16+col*235,y=14+row*72,b=child(root,'button',title);
+  b.style.left=x+'px';b.style.top=y+'px';b.title=title;pos.set(key,{x,y,b});
+  b.onclick=()=>{for(const [k,p] of pos)p.b.classList.toggle('active',k===key||edges.some(pair=>pair.includes(k)&&pair.includes(key)));
+    inspect(detail,value)}
+ }
+ const height=24+72*Math.max(...levels.values());
+ root.style.height=Math.min(height,460)+'px';svg.setAttribute('width',235*levels.size);svg.setAttribute('height',height);
+ for(const [a,b] of edges){
+  if(!pos.has(a)||!pos.has(b))continue;
+  const u=pos.get(a),v=pos.get(b),path=document.createElementNS(ns,'path');
+  path.setAttribute('d','M'+(u.x+174)+' '+(u.y+26)+' L'+v.x+' '+(v.y+26)+' l-7 -4 m7 4 l-7 4');
+  path.setAttribute('stroke','#79bba9');path.setAttribute('fill','none');svg.append(path)
+ }
+}
+function graph(tasks,events){
+ const cols=new Map(),edges=[],nodes=[];
+ while(cols.size<tasks.length){
+  const t=tasks.find(t=>!cols.has(t.id)&&t.needs.every(n=>cols.has(n)));if(!t)break;
+  const col=Math.max(0,...t.needs.map(n=>cols.get(n)+1));cols.set(t.id,col);
+  const activity=events.filter(e=>(e.data?.task||e.data?.request?.task)===t.id);
+  const blocked=events.some(e=>e.event==='dependency_block'&&Object.hasOwn(e.data.blocked,t.id));
+  const state=activity.filter(e=>e.event==='validation').at(-1)?.data.outcome;
+  nodes.push([t.id,t.id+' · '+(blocked?'blocked':state||activity.at(-1)?.event||'planned'),col,{...t,activity}]);
+  t.needs.forEach(n=>edges.push([n,t.id]))
+ }
+ draw('tasks',nodes,edges,'focus')
+}
+function knowledge(rows){
+ const nodes=[],edges=[],seen=new Set();$('hits').replaceChildren();
+ rows.forEach((r,i)=>{
+  nodes.push([i,r.status+' · '+r.content,0,r]);
+  child($('hits'),'div',r.status+' · '+r.source+'\n'+r.content,'line');
+  for(const x of [...r.entities||[],...r.references||[]]){
+   const k=json(x);if(!seen.has(k)){nodes.push([k,x.name||x.path,1,x]);seen.add(k)}edges.push([i,k])
+  }
+ });draw('knowledge',nodes,edges,'memoryDetail')
+}
+let fields=[];
+function form(m,fresh){
+ const {project,objectives,...more}=m;
+ fields=[];$('fields').replaceChildren();$('basics').replaceChildren();
+ more.execution.resource_intensive??=false;
+ const choices={sensitivity:['unclassified','public','internal','restricted'],agent_access:['restricted','reviewed']};
+ function field(parent,obj,k){
+  const value=obj[k],holder=child(parent,'label',label(k)+(Array.isArray(value)?' · one per line':''));
+  const el=child(holder,choices[k]?'select':Array.isArray(value)?'textarea':'input','');
+  if(choices[k])for(const v of choices[k])el.add(new Option(v,v));
+  if(typeof value==='boolean'){el.type='checkbox';el.checked=value}
+  else{if(typeof value==='number'){el.type='number';el.min=0}el.value=Array.isArray(value)?value.join('\n'):value}
+  if(['credentials','install','publish','independent_review','evidence_required','final_human_approval'].includes(k))el.disabled=true;
+  fields.push(()=>{obj[k]=typeof value==='boolean'?el.checked:typeof value==='number'?el.valueAsNumber:Array.isArray(value)?el.value.split('\n').map(x=>x.trim()).filter(Boolean):el.value})
+ }
+ field($('basics'),more,'constraints');
+ const roles=child($('fields'),'details','');child(roles,'summary','Role instructions and context limits');
+ more.role_instructions??={};more.execution.role_context_chars??={};
+ for(const role of ['planner','worker','research','evidence','synthesis','reviewer','correction','coordinator']){
+  const tmp={[role]:more.role_instructions[role]||[]};field(roles,tmp,role);
+  const el=child(child(roles,'label',role+' context characters'),'input','');el.type='number';el.min=1;el.placeholder='Use context limit';el.value=more.execution.role_context_chars[role]??'';
+  fields.push(()=>{if(tmp[role].length)more.role_instructions[role]=tmp[role];else delete more.role_instructions[role];
+   if(el.value)more.execution.role_context_chars[role]=el.valueAsNumber;else delete more.execution.role_context_chars[role]})
+ }
+ for(const key of ['classification','execution','permissions','memory','capabilities','resources','verification','entrypoints']){
+  const d=child($('fields'),'details','');child(d,'summary',label(key));d.open=key==='execution';
+  const g=child(d,'div','','fields');
+  for(const k of Object.keys(more[key]))if(!['autonomy','provider_runs','role_context_chars'].includes(k))field(g,more[key],k);
+  if(key==='execution')for(const name of ['claude','codex','agy']){
+   const el=child(child(g,'label',name+' call cap'),'input','');el.type='number';el.min=1;el.placeholder='Use project cap';
+   el.value=more.execution.provider_runs[name]??'';fields.push(()=>{if(el.value)more.execution.provider_runs[name]=el.valueAsNumber;else delete more.execution.provider_runs[name]})
+  }
+ }
+ for(const [key,value] of Object.entries({pid:project.id,name:project.name,domain:project.domain,problem:objectives.problem_definition,outcome:objectives.desired_outcome,criteria:objectives.acceptance_criteria.join('\n'),mode:m.execution.autonomy}))$(key).value=fresh&&key!=='mode'?'':value;
+ $('editor').oninput=()=>{fields.forEach(f=>f());show('advanced',json(more));show('valid','')};
+ $('editor').disabled=!fresh;$('editor').oninput();$('config').open=true;$('create').hidden=!fresh
+}
+function manifest(){
+ const m=JSON.parse($('advanced').textContent);m.project={id:$('pid').value,name:$('name').value,domain:$('domain').value};
+ m.objectives={problem_definition:$('problem').value,desired_outcome:$('outcome').value,acceptance_criteria:$('criteria').value.split('\n').filter(Boolean)};
+ m.execution.autonomy=$('mode').value;return m
+}
+click('setup',async()=>{view(1);form(await api('/template'),true)});
+const catalog={};
+function providers(){
+ $('catalog').replaceChildren();
+ for(const name of ['claude','codex','agy']){
+  const info=catalog[name],row=child($('catalog'),'div','','line');child(row,'strong',name+' · ');
+  child(row,'span',!info?'Not checked this session':info.failed?'Discovery unavailable':!info.signed_in?'Signed out':'Signed in · '+info.version);
+  if(info?.signed_in)child(row,'div',info.models.join('  ·  ')||info.catalog||'Model list unavailable')
+ }
+}
+providers();
+function dashboard(s){
+ const waiting=s.waiting||[],queue=waiting.length+Object.keys(s.decisions).length;
+ show('view6','Approvals'+(queue?' ('+queue+')':''));
+ $('stats').replaceChildren();
+ for(const [k,v] of [['Active runs',s.active],['Approvals',queue],['Free RAM',(s.free_mib/1024).toFixed(1)+' GiB'],['Console RAM',s.resources.working_mib+' MiB'],['Free disk',s.resources.disk_free_gib+' GiB']]){
+  child(child($('stats'),'div',k,'stat'),'b',v)
+ }
+ function runs(id,list,i){
+  const root=$(id);if(root.dataset.list===json(list))return;
+  root.dataset.list=json(list);root.replaceChildren();
+  if(!list.length)child(root,'p',i===6?'No pending stages.':'No runs recorded. Configure a project to get started.');
+  for(const r of list){
+   const b=child(root,'button',r.project+' · '+(r.stage?.stage||r.status)+' · '+r.id.slice(0,8));
+   b.onclick=async()=>{if(fetching)return;$('project').value=r.project;$('project').onchange();view(i);
+    while(fetching)await new Promise(f=>setTimeout(f,50));$('run').value=r.id;await refresh()}
+  }
+ }
+ runs('recent',s.runs.slice(0,8),2);runs('waiting',waiting,6);
+ show('conversation',s.transcript?.map(x=>(x.role==='operator'?'You':'Coordinator')+' · '+x.text).join('\n')||'No saved messages.');
+ show('usage',s.usage?.map(x=>x.task+' · '+x.provider+' · '+'transport '+(x.status||'pending')+' · '+(x.seconds==null?'unknown':x.seconds.toFixed(1)+' s')+'\n'+(x.tokens?'Reported fields\n'+readable(x.tokens)+'\nNormalized (unknown values are not zero)\n'+readable(x.normalized_tokens||{}):'Tokens unknown')).join('\n\n')||'No reported consumption.');
+}
+async function refresh(){
+ if(fetching||!secret)return;
+ fetching=true;
+ try{
+ const rid=$('run').value;
+ const pid=$('project').value;
+ const s=await api('/operations?rid='+encodeURIComponent(rid)+'&pid='+encodeURIComponent(pid));
+ if(pid!==$('project').value||rid!==$('run').value)return;
+ dashboard(s);const a=s.access;
+ const enabled=(ids,on)=>{for(const id of ids.split(' '))$(id).disabled=!on};
+ enabled('load export history recommend rollback',a.project);
+ enabled('start chat',a.routes);
+ enabled('recall retain',a.scopes.length&&a.database!=='Unavailable');
+ enabled('promote',rid&&a.scopes.some(x=>['global','domain'].includes(x))&&a.database!=='Unavailable');
+ enabled('pause',rid&&s.attached&&s.status==='running');
+ enabled('resume',rid&&s.attached&&a.routes&&s.status==='paused');
+ enabled('cancel',rid&&['waiting','running','paused','chat','created'].includes(s.status));
+ enabled('report',rid);
+ enabled('reconcile',rid&&['blocked','cancelled','unverified'].includes(s.status));
+ enabled('approve reject',rid&&s.status==='waiting'&&a.routes&&s.stage?.stage!=='step');
+ show('gate',a.routes?'Supervised · confirmation required':'Execution locked');
+ show('dbstate','PostgreSQL · '+a.database);
+ show('access',[(a.routes?'Provider calls require confirmation':'Agent runs and chat locked'),
+   'Memory · '+(a.scopes.join(', ')||'no scopes granted'),
+   'Desktop · '+(a.desktop?'supervised':'locked'),'Browser tools · '+(a.browser?'supervised':'locked')].join('  /  '));
+ if(!secret)return;
+ options('run',s.runs.filter(r=>r.project===$('project').value).map(r=>[r.id,r.id.slice(0,8)+' · '+r.status]),'No runs');
+ show('health',s.free_mib+' MiB free · '+s.resources.working_mib+' MiB console · '+s.resources.cpu_seconds+' CPU s · '+s.resources.disk_free_gib+' GiB free · '+s.active+' runs');
+ show('pending',s.pending.length?json(s.pending):'None');
+ const remembered=sessionStorage.getItem('run-'+pid);
+ if(!rid&&remembered&&[...$('run').options].some(x=>x.value===remembered))$('run').value=remembered;
+ sessionStorage.setItem('pid',pid);sessionStorage.setItem('run-'+pid,$('run').value);
+ if(rid!==$('run').value){setTimeout(refresh,20);return}
+ const events=s.events||[],last=events.filter(e=>e.event==='plan').at(-1);
+ const lines=[];
+ for(const e of events){const v=e.data;
+  if(e.event==='context')lines.push(v.task+' · '+v.role+' #'+v.attempt+' · '+v.chars+'/'+v.budget_chars+' chars · ~'+v.estimated_input_tokens+' estimated input tokens');
+  if(e.event==='transport')lines.push(v.provider+' requested '+v.requested+' · confirmed '+(v.confirmed||'unknown')+' · '+(v.continuous_workflow?'subscription-governed workflow':(v.remaining_workflow!=null?'remaining workflow/task '+v.remaining_workflow:'remaining project/task '+v.remaining_project)+'/'+v.remaining_task)+'\nReported tokens: '+(v.reported_tokens?readable(v.reported_tokens):'unknown'));
+  if(e.event==='failure')lines.push((v.task||'Run')+' · '+v.category+' · '+v.symptom+' → '+v.action);
+  if(e.event==='validation')lines.push(v.task+' · '+(v.correction?'correction · ':'')+v.outcome+(v.verification?' · '+v.verification:''));
+  if(e.event==='dependency_block')lines.push('Blocked dependencies\n'+readable(v));
+  if(e.event==='timing')lines.push(v.remaining_seconds==null?'No cumulative active-time ceiling':Math.floor(v.remaining_seconds)+' s active budget at checkpoint');
+  if(e.event==='owner_rejection')lines.push('Rejected · '+v.reason);
+ }
+ show('reliability',lines.slice(-16).reverse().join('\n')||'No validation telemetry yet. Provider return alone is unverified.');
+ graph(last?.data||[],events.filter(e=>e.seq>last?.seq));show('phase',s.status||'Idle');
+ $('approval').dataset.ticket=s.stage?.ticket||'';
+ $('approval').hidden=s.status!=='waiting';show('stage',(s.stage?.stage==='step'?'Task checkpoint saved. An operator release is required for the next step.\n':'')+readable(s.stage));
+ if(rid&&$('evidence').dataset.seq!==rid+':'+events.at(-1)?.seq+':'+s.status){$('evidence').dataset.seq=rid+':'+events.at(-1)?.seq+':'+s.status;inspect('evidence',{review:s.stage,records:events.filter(e=>['result','artifact','findings','stop','checks'].includes(e.event)).map(e=>e.data)});}else if(!rid){delete $('evidence').dataset.seq;show('evidence','Select a run to inspect evidence.');}
+ const feed=$('events');if(feed.dataset.last!==rid+':'+events.length+':'+events.at(-1)?.seq){
+ feed.dataset.last=rid+':'+events.length+':'+events.at(-1)?.seq;feed.replaceChildren();
+ for(const e of events.slice().reverse()){const n=child(feed,'article','');child(n,'small',new Date(e.at*1000).toLocaleTimeString()+' · '+e.event);child(n,'pre',readable(e.data))}}
+ const decisions=$('decisions');if(decisions.dataset.v!==json(s.decisions)){decisions.dataset.v=json(s.decisions);decisions.replaceChildren();if(!Object.keys(s.decisions).length)child(decisions,'p','No outstanding actions.');
+ for(const [token,detail] of Object.entries(s.decisions)){child(decisions,'pre',readable(detail));for(const a of [true,false]){
+ const b=child(decisions,'button',a?'Approve once':'Deny');b.onclick=()=>cmd('decision',{token,approve:a}).then(refresh).catch(e=>show('alert',e.message))}}}
+ }finally{fetching=false}}
+async function connect(){
+ const s=await api('/status');view(Number(sessionStorage.getItem('view')));show('dependencies',readable(s.dependencies));options('project',s.projects.map(p=>[p,p]),'No projects');
+ const last=sessionStorage.getItem('pid');if(last&&s.projects.includes(last))$('project').value=last;
+ $('app').hidden=false;show('gate','Execution · '+s.execution);await refresh();clearInterval(timer);timer=setInterval(()=>refresh().catch(e=>show('alert',e.message)),2300)}
+click('login',async()=>{secret=$('key').value;$('key').value='';await connect()});
+click('lock',()=>{secret='';clearInterval(timer);location.reload()});
+click('stop',()=>cmd('emergency'));
+click('load',async()=>form(await cmd('load'),false));click('new',async()=>form(await api('/template'),true));
+click('validate',async()=>show('valid',json(await api('/validate',manifest()))));
+click('create',async()=>{const m=manifest();if(confirm('Create local project '+m.project.id+'?')){await cmd('create',{manifest:m,confirm:m.project.id});await connect();$('project').value=m.project.id}});
+click('start',async()=>{if(confirm('Start a reviewed run with the saved manifest?')){const a=await cmd('start');await refresh();$('run').value=a.run}});
+for(const action of ['pause','resume','cancel','approve','reject'])click(action,async()=>{await cmd('control',{run:$('run').value,action,ticket:$('approval').dataset.ticket});await refresh()});
+$('project').onchange=()=>{knowledge([]);show('summary','');show('profiles','');$('record').value='';$('query').value='';$('taskScope').value='';$('run').replaceChildren();delete $('run').dataset.v;$('config').open=false;show('hits','');show('answer','');$('policies').replaceChildren();refresh()};$('run').onchange=()=>{show('summary','');$('approval').hidden=true;sessionStorage.setItem('run-'+$('project').value,$('run').value);refresh()};
+click('chat',async()=>{
+ const project=$('project').value,message=$('question').value;
+ const result=await cmd('chat',{message});
+ if(project===$('project').value){
+  show('answer','Reply saved');
+  $('question').value='';
+ }
+});
+click('recall',async()=>{const project=$('project').value;
+ const rows=await cmd('recall',{query:$('query').value,task:$('taskScope').value||null});
+ if(project===$('project').value)knowledge(rows)
+});
+for(const op of ['retain','promote','export'])click(op,async()=>{if(confirm('Approve '+op+' for the selected project?'))show('hits',json(await cmd(op,{confirm:$('project').value,...(op==='export'?{text:$('record').value}:{record:JSON.parse($('record').value),evidence_run:$('run').value,evaluation:op==='promote'?prompt('Why is this verified criterion transferable? Set source to its exact text.')||'':''})})))});
+click('discover',async()=>{const name=$('provider').value;try{catalog[name]=await cmd('discover',{provider:name})}catch(e){catalog[name]={failed:true};throw e}finally{providers()}});
+click('rollback',async()=>{
+ const revision=Number(prompt('Reviewed revision number in this domain'));
+ const reason=prompt('Reason for restoring this version');
+ if(revision&&reason&&confirm('Restore this domain policy?'))show('profiles',json(await cmd('rollback',{revision,reason,confirm:$('project').value})));
+});
+click('history',async()=>show('profiles',json(await cmd('history'))));
+click('report',async()=>inspect('summary',await cmd('report',{run:$('run').value})));
+click('reconcile',async()=>{
+ const run=$('run').value,operation=prompt('Pending operation ID for the selected stopped run');
+ if(!operation)return;
+ const outcome=prompt('Observed outcome (completed, failed, cancelled)');
+ const evidence=prompt('Describe the evidence you inspected. This does not retry the operation.');
+ if(evidence)await cmd('reconcile',{run,operation,outcome,evidence});
+ await refresh();
+});
+click('recommend',async()=>{let rows=await cmd('recommend',{category:$('category').value});show('profiles',rows.length?readable(rows):'Insufficient verified observations');$('policies').replaceChildren();
+ const domainProject=$('project').value;for(const profile of [...rows,{}]){let b=child($('policies'),'button',profile.model?'Use '+profile.model:'Restore neutral routing');b.onclick=async()=>{if(domainProject!==$('project').value)return;let reason=prompt('Review rationale');if(reason&&confirm('Apply this routing policy to the selected domain?'))await cmd('review_policy',{profile,reason,confirm:$('project').value})}}});
+</script></html>
