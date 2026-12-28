@@ -41,13 +41,14 @@ This is a working prototype that has been used by one person on one Windows 11 l
 
 | | Evidence |
 | --- | --- |
-| Automated tests | 511 offline tests. Models are scripted. The sandbox and browser tests use the real Windows AppContainer and Microsoft Edge. |
+| Automated tests | 527 offline tests. Models are scripted. The sandbox and browser tests use the real Windows AppContainer and Microsoft Edge. |
 | Research goal with real models | One reviewed comparison of three machine learning libraries from web sources, in 17 minutes. |
 | Coding goal with real models | One small Python benchmark on a public dataset: code, tests, experiments and report, ending in a reviewed answer. It took 112 minutes including waiting, 38 model calls and about 570,000 new tokens. The run also exposed several bugs, which were fixed along the way. |
 | Repair goal in auto mode | A follow-up that corrected one results file took 15 minutes, 12 calls and about 104,000 new tokens, without questions during the run. An earlier attempt was stopped because a bug in this program broke package installation. |
+| Second coding goal, without Claude | A similar small benchmark with Codex and Gemini in auto mode: 65 minutes, 45 calls, ending in a reviewed answer. 14 of the calls were wasted on refused replies and needless rounds. The causes found are fixed, but no real goal has run since. |
 | Not proven | Large codebases, days of continuous work, other computers, and answer quality compared with using one assistant directly. There is no benchmark for that yet. |
 
-Known weak points: token use per goal is high, and prompts resend much of the same context.
+Known weak points: token use per goal is high, and prompts resend much of the same context. Changes meant to reduce this have not yet shown a saving in a real goal.
 
 ## Try the demo
 

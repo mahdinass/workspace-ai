@@ -3,6 +3,7 @@
 A small model reads long changes and reports. The orchestrator gets that report with facts the host
 checked itself, and decides. Agents' text can argue for a change, but it cannot widen what the host allows.
 """
+import difflib
 import json
 import uuid
 
@@ -124,6 +125,20 @@ def verdict(allowed):
     return parse
 
 
+def since_last(judged,details,unread):
+    """What is different from the version the orchestrator sent back. It has already judged the rest."""
+    found={}
+    for name,diff in unread.items():
+        earlier=judged.get(name)
+        if earlier is None:
+            found[name]=diff
+        elif earlier["diff"]!=diff:
+            old,new=earlier["text"],details.get("contents",{}).get(name)
+            found[name]=diff if old is None or new is None else "\n".join(
+                difflib.unified_diff(old.splitlines(),new.splitlines(),"last version","this version",lineterm=""))
+    return found|{name:"Taken out of the proposal" for name in judged if name not in details["diffs"]}
+
+
 def changes(rt,task,details,proven,repair):
     """Decide about one checked batch. None means nobody could decide, so the owner is asked."""
     counts={n:dict(added=sum(l.startswith("+") and not l.startswith("+++") for l in d.splitlines()),
@@ -137,8 +152,12 @@ def changes(rt,task,details,proven,repair):
     data=dict(host_facts=facts,assignment_objective=getattr(rt.job,"objective","")[:2000])
     if evidence:
         data["recorded_runs"]=evidence
+    judged=repair.pop("judged",None)
+    newer=since_last(judged,details,unread) if judged is not None else None
     if sum(map(len,unread.values()))<=DIRECT:
         data["proposal"]=unread
+    elif newer is not None and sum(map(len,newer.values()))<=DIRECT:
+        data["changed_since_your_last_request"]=newer or "Nothing changed"
     else:
         data["report"]=report(rt,unread)
         if not data["report"]:
@@ -151,7 +170,8 @@ def changes(rt,task,details,proven,repair):
         "You act for the owner, who wants the goal finished without being asked. host_facts were checked by the host. Approve a change that serves "
         "the goal and is sound, even if small things could be nicer: an independent reviewer still checks the final result, and the host keeps a copy "
         "of the old files. recorded_runs lists commands the host really ran for this goal with their printed output. Use it to check claims before you call "
-        "them unproven. "+("This is the last round. Approve if the project is better with this change than without it, and name what stays open in reason. "
+        "them unproven. changed_since_your_last_request, when present, is the exact text that differs from the version you sent back. You already "
+        "judged the rest, so check only whether your request was met. "+("This is the last round. Approve if the project is better with this change than without it, and name what stays open in reason. "
         "Decline only if saving it would leave the project worse than it is now." if last else
         "Use revise for a concrete mistake that would leave the project wrong, and ask only for what that needs, never for new extras. "
         "Use decline only for a change the goal does not need or that harms the project."),data,verdict(allowed))
@@ -159,6 +179,7 @@ def changes(rt,task,details,proven,repair):
         rt.log("decision_made",dict(kind="apply_changes",by="orchestrator",task=task,files=sorted(details["diffs"]),**answer))
         if answer["decision"]=="revise":
             repair.setdefault("sendbacks",[]).append(answer["note"][:600])
+            repair["judged"]={n:dict(diff=d,text=details.get("contents",{}).get(n)) for n,d in unread.items()}
     return answer
 
 

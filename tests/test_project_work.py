@@ -553,3 +553,112 @@ def test_an_expired_approval_stops_an_experiment():
     rt=N(m=N(implementation_files=["."]),policy=N(folder=lambda m:pathlib.Path(tempfile.gettempdir()),candidates=lambda m:[]),stop=N(gate=lambda:None))
     with pytest.raises(PermissionError,match="expired"):
         im.experiment(rt,"t",dict(files={},run=["python","a.py"],keep=[]),{},None,{})
+
+
+def test_repeated_context_is_sent_once():
+    from workspace_ai.goals import experiment_rows
+    rows=[dict(task="t",number=n,command="python r.py",passed=n>1,seconds=1,files={},output="Installing packages\nnoise"+"\nRunning python r.py\n"+text)
+          for n,text in ((1,"E"*2000),(2,"score 0.9"),(3,"score 0.9"))]
+    worker=experiment_rows(rows,"worker")
+    assert [r["number"] for r in worker]==[1,2,3] and "noise" not in json.dumps(worker)
+    assert len(worker[0]["output"])==400 and worker[1]["output"].startswith("Same output") and "0.9" in worker[2]["output"]
+    assert "E"*2000 in experiment_rows(rows,"reviewer")[0]["output"]
+    files=implementation.data_preview({"a.py":"x"*5000,"r.csv":"1,2\n"*2000,"new.py":None})
+    assert files["a.py"]=="x"*5000 and files["new.py"] is None
+    assert files["r.csv"]["characters"]==8000 and len(files["r.csv"]["excerpt"])==1200
+    assert "r.csv" not in implementation.context(files,"r.csv",900)
+
+
+def test_workers_get_names_of_saved_files_and_the_reviewer_gets_the_difference(project):
+    project.unlock()
+    def reply(prompt,answer,n):
+        facts=prompt.get("untrusted_tool_response") or {}
+        if prompt["identity"]["task"]=="collect" and not facts.get("applied"):
+            return json.dumps(dict(tool=dict(kind="implementation",name="stage",args=dict(files={"pkg/new.py":"y='NEWCODE_552'\n"},command="check"))))
+        return answer
+    project.reply=reply
+    rid=project.goal()
+    token,_=decision(project,rid)
+    project.call("decision",token=token,approve=True)
+    finished(project,rid)
+    later=seen(project,"reconcile")[0]
+    assert later["applied_changes"]=={"pkg/new.py":"saved"}
+    assert "NEWCODE_552" in seen(project,"verification")[0]["applied_changes"]["pkg/new.py"]
+
+
+@pytest.mark.parametrize("run",[["-m","exp.run","5"],["python","-u","exp/run.py","5"],["python","-B","-u","-m","exp.run","5"]])
+def test_harmless_forms_of_a_command_cost_no_call(runtime,run):
+    scoped(runtime)
+    args=dict(files={"exp/__init__.py":"","exp/run.py":"import sys\nprint('got',sys.argv[1])\n"},run=run,keep=[],minutes=1)
+    result=implementation.experiment(runtime,"worker",args,implementation.snapshot(runtime.root,runtime.m),{},{})["experiment"]
+    assert result["passed"] and "got 5" in result["output"]
+
+
+@pytest.mark.parametrize("answer",[{"result":"First synthetic observation records 17 units."},{"deliverable":{"observation":"First synthetic observation records 17 units."}}])
+def test_an_answer_under_another_name_is_accepted(project,answer):
+    project.unlock()
+    project.reply=lambda p,a,n:json.dumps(answer) if p["identity"]["task"]=="collect" else a
+    rid=project.goal()
+    finished(project,rid)
+    assert len(seen(project,"collect"))==1 and "17 units" in seen(project,"reconcile")[0]["handoff"]["collect"]
+
+
+def test_a_request_that_is_not_offered_is_no_answer(project):
+    from workspace_ai import reliability
+    with pytest.raises(reliability.Invalid):
+        reliability.relaxed_delivery(None,None,{},{"tool":{"kind":"x"},"summary":"Something long enough"},[])
+
+
+def test_old_project_rules_do_not_limit_a_new_goal(project):
+    saved=project.call("load")
+    old="Do not train models or modify files for this investigation."
+    project.call("revise_project",confirm=saved["project"]["id"],expected=saved,objectives=saved["objectives"],constraints=[old],
+                 autonomy=saved["execution"]["autonomy"])
+    project.unlock()
+    finished(project,project.goal())
+    for task in ("planning","collect","verification"):
+        prompt=seen(project,task)[0]
+        assert prompt["constraints"]==[] and prompt["saved_project_rules"]==[old]
+        assert "user_goal and what the owner approved for this goal come first" in prompt["policy"]
+
+
+@pytest.mark.parametrize("wrap",[lambda t:json.dumps(t["tool"]),lambda t:json.dumps(t|{"note":"I will save this now"}),
+                                 lambda t:json.dumps(t)+"\n"+json.dumps({"look":[{"map":"."}]})])
+def test_a_request_in_another_wrapping_costs_no_call(project,wrap):
+    project.unlock()
+    ask=dict(tool=dict(kind="implementation",name="stage",args=dict(files={"pkg/new.py":"y=1\n"},command="check")))
+    project.reply=lambda p,a,n:wrap(ask) if p["identity"]["task"]=="collect" and n==1 else a
+    rid=project.goal()
+    token,_=decision(project,rid)
+    project.call("decision",token=token,approve=True)
+    finished(project,rid)
+    assert len(seen(project,"collect"))==2 and (project.root/"pkg/new.py").exists()
+
+
+def test_a_retained_draft_can_be_replaced_after_reading_the_older_file(project):
+    project.unlock(auto=True)
+    write=lambda text:json.dumps(dict(tool=dict(kind="implementation",name="stage",args=dict(files={"helper.py":text},command="check"))))
+    left=[dict(decision="revise",reason="Not yet.",note="Again"),dict(decision="approve",reason="Good.")]
+    def reply(prompt,answer,n):
+        task=prompt["identity"]["task"]
+        if task=="decision":
+            return json.dumps(left.pop(0))
+        if task!="collect" or (prompt.get("untrusted_tool_response") or {}).get("applied"):
+            return answer
+        return json.dumps({"look":[{"read":"helper.py"}]}) if n==1 else write(f"version={n}\n")
+    project.reply=reply
+    rid=project.goal()
+    finished(project,rid)
+    assert (project.root/"helper.py").read_text()=="version=3\n"
+
+
+def test_a_reviewer_who_opened_files_still_fits():
+    size=lambda d:len(json.dumps(d))
+    data=dict(handoff={"a":"h"*30000},applied_changes={"a.py":"+"*14000,"b.py":"+"*13000},
+              project_reads=[dict(path=f"f{n}.py",lines="1-9 of 9",text="t"*9000) for n in range(3)])
+    goals.trim(data,lambda:size(data)>60000)
+    assert size(data)<=60000 and data["handoff"]["a"]=="h"*30000 and "shortened_changes" in data
+    assert data["project_reads"][-1]["text"]=="t"*9000 and "middle omitted" in data["applied_changes"]["a.py"]
+    small=dict(applied_changes={"a.py":"+x"},project_reads=[dict(path="f",text="t")])
+    goals.trim(small,lambda:False)
+    assert "shortened_changes" not in small

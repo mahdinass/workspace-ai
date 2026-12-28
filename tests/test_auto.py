@@ -352,3 +352,23 @@ def test_a_silent_subscription_check_does_not_ask_for_approval_again(project,mon
     silent[0]=99
     project.call("operator_restore",422)
     assert not op.release
+
+
+def test_a_corrected_long_change_is_judged_by_what_is_new(project):
+    project.unlock(auto=True)
+    files={"pkg/new.py":"y='NEWCODE_551'\n"+"".join(f"value_{i}={i}\n" for i in range(1500))}
+    scripted(project,[dict(decision="revise",reason="Wrong name.",note="Rename the constant"),YES],files)
+    rid=project.goal()
+    finished(project,rid)
+    first,second=seen(project,"decision")
+    assert "report" in first and "changed_since_your_last_request" not in first
+    new=second["changed_since_your_last_request"]["pkg/new.py"]
+    assert "-y='NEWCODE_551'" in new and "+y='FIXED_NEWCODE_551'" in new and "value_900" not in new and "report" not in second
+    assert len(seen(project,"change-reader"))==len(auto.parts({"x":"+"*sum(len(l)+1 for l in files["pkg/new.py"].splitlines(True))}))
+
+
+def test_nothing_unread_is_called_already_judged():
+    details=dict(diffs={"a.py":"D2","b.py":"B","c.csv":"C"},contents={"a.py":"x\nnew","b.py":"b"})
+    judged={"a.py":dict(diff="D1",text="x\nold"),"b.py":dict(diff="B",text="b"),"gone.py":dict(diff="G",text="g")}
+    found=auto.since_last(judged,details,details["diffs"])
+    assert "+new" in found["a.py"] and "b.py" not in found and found["c.csv"]=="C" and "Taken out" in found["gone.py"]

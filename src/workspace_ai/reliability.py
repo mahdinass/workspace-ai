@@ -505,13 +505,36 @@ def validate_review(value,criteria,inputs,coverage,goal=False):
     return Review(task=submitted.task,assessments=judgments)
 
 
+REQUESTS=("tool","look","interact","lookup")
+
+
+def one_request(value):
+    """Requests in a slightly different wrapping are still that request. Every later check stays the same."""
+    if not isinstance(value,dict) or isinstance(value.get("deliverable"),str):
+        return value
+    if {"kind","name","args"}<=set(value) and not set(REQUESTS)&set(value):
+        return {"tool":{k:value[k] for k in ("kind","name","args")}}
+    wanted=[k for k in REQUESTS if k in value]
+    return {wanted[0]:value[wanted[0]]} if wanted else value
+
+
 def answer_or_action(raw,known,kind):
     """A goal agent may simply write its answer. Broken JSON is still corrected, never shown as an answer."""
+    worker=known is not None and kind not in ("planner","reviewer","coordinator")
     try:
-        return guarded_json(raw,known)
+        value=guarded_json(raw,known)
+        return one_request(value) if worker else value
     except Fault:
         body=raw.strip()
-        if known is None or kind in ("planner","reviewer","coordinator") or not body or body.startswith(("{","[","```json")):
+        if worker and body.startswith("{"):
+            # Several requests in one reply: carry out the first. The agent sees its result and can go on.
+            try:
+                first,end=json.JSONDecoder().raw_decode(body)
+            except ValueError:
+                first,end={},0
+            if body[end:].strip().startswith("{") and set(REQUESTS)&set(first):
+                return one_request(guarded_json(json.dumps(first),known))
+        if not worker or not body or body.startswith(("{","[","```json")):
             raise
         if has_secret(body):
             raise Invalid("Remove credential-like text and answer again") from None
@@ -520,7 +543,16 @@ def answer_or_action(raw,known,kind):
 
 def relaxed_delivery(rt,task,inputs,value,sources):
     """Keep the answer and whatever can be confirmed about it. The independent reviewer judges the rest."""
+    if isinstance(value,dict) and not {"tool","look","interact","lookup"}&set(value):
+        # The same answer under another name, or as structured data, is not worth another call.
+        said=next((value[k] for k in ("deliverable","result","answer","summary","report") if value.get(k)),None)
+        if isinstance(said,(dict,list)):
+            said=json.dumps(said,ensure_ascii=False,indent=1)
+        value={**value,"deliverable":said}
     if not isinstance(value,dict) or not isinstance(value.get("deliverable"),str) or len(value["deliverable"].strip())<8:
+        if hasattr(rt,"log"):
+            rt.log("answer_refused",dict(task=task.id,form=type(value).__name__,
+                                         keys=[str(k)[:40] for k in value][:12] if isinstance(value,dict) else None))
         raise Invalid("Return the finished result as text")
     def texts(name):
         return [x for x in value.get(name) or [] if isinstance(x,str)] if isinstance(value.get(name),list) else []

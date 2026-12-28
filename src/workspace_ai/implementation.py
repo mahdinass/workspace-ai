@@ -94,6 +94,15 @@ def snapshot(root,m):
     return files
 
 
+RESULT_TEXT=(".csv",".tsv",".json",".jsonl",".log")
+
+
+def data_preview(files,limit=3000,start=1200):
+    """Long result files are shown by their beginning. An agent can open the rest."""
+    return {name:{"offset":0,"excerpt":text[:start],"characters":len(text)}
+            if isinstance(text,str) and len(text)>limit and name.lower().endswith(RESULT_TEXT) else text for name,text in files.items()}
+
+
 def context(files,objective,budget,first=()):
     """Keep the full snapshot on the controller. Truncation never implies a writable full copy."""
     words=set(re.findall(r"[a-z0-9_]{3,}",objective.lower()))
@@ -106,7 +115,7 @@ def context(files,objective,budget,first=()):
             break
         text=files[name]
         size=len(json.dumps(name))+len(json.dumps(text,ensure_ascii=False))+5
-        if size>budget and text:
+        if size>budget and text and isinstance(text,str):
             pos=next((match.start() for match in re.finditer(r"\w+",text) if match.group().lower() in words),0)
             length=min(len(text),max(80,budget//2))
             start=max(0,pos-length//3)
@@ -277,12 +286,19 @@ def experiment(rt,task,args,base,view,repair):
             run=[]
     if isinstance(run,list) and run and isinstance(run[0],str):
         run=["python",*run[1:]] if run[0] in ("python3","py","python.exe") else ["python",*run] if run[0].endswith(".py") else run
-    if isinstance(run,list) and run and run[0]=="pytest":
+    if isinstance(run,list) and run and run[0] in ("pytest","unittest"):
         run=["python","-m",*run]
+    if isinstance(run,list) and run and run[0]=="-m":
+        run=["python",*run]
+    while isinstance(run,list) and len(run)>2 and run[0]=="python" and run[1] in ("-u","-B"):
+        run=["python",*run[2:]]
     module=isinstance(run,list) and len(run)>2 and run[1]=="-m"
     if (not isinstance(run,list) or not 2<=len(run)<=20 or any(not isinstance(a,str) for a in run) or run[0]!="python"
             or not (run[1].endswith(".py") or module and re.fullmatch(r"\w+(\.\w+)*",run[2]))):
-        raise Refused('Give run as ["python","folder/script.py","argument"] or ["python","-m","package.module","argument"]')
+        rt.log("run_refused",dict(task=task,form=type(run).__name__,length=len(run) if isinstance(run,(list,str)) else None,
+            start=[str(a)[:40] for a in run[:3]] if isinstance(run,list) else None))
+        raise Refused('Give run as one command without shell operators: ["python","folder/script.py","argument"] or '
+                      '["python","-m","package.module","argument"]. For several steps write one script that does them all')
     if type(minutes) is not int or not 1<=minutes<=120:
         raise Refused("Use 1 to 120 minutes")
     if not isinstance(keep,list) or len(keep)>20 or any(not isinstance(k,str) for k in keep):

@@ -448,7 +448,7 @@ class Runtime:
     PROVIDER_PAUSES=(10,60)
     FORMAT_REPAIRS=4
     TOOL_ATTEMPTS=40
-    CHANGING=("identity","interactive_mcp","look","project_reads","untrusted_files","untrusted_tool_response","correction_note","correction")
+    CHANGING=("untrusted_files","applied_changes","experiment_receipts","project_reads","interactive_mcp","look","untrusted_tool_response","correction_note","correction","identity")
 
     def __init__(self,store,policy,rid,m,stop):
         self.store,self.policy,self.rid,self.m,self.stop=store,policy,rid,m,stop
@@ -1114,7 +1114,7 @@ class Runtime:
                                 'To measure something, first return only {"tool":{"kind":"implementation","name":"experiment","args":'
                                 '{"files":{same forms as stage},"run":["python","path/script.py","argument"],"keep":["results/metrics.csv"],'
                                 '"minutes":30}}}. It runs your draft with the project data in a sealed copy without internet, for up to '
-                                '120 minutes. List packages in requirements.txt. Print a short summary and write what matters to the kept paths. '
+                                '120 minutes. run is one Python command without cd, && or pipes, and may be ["python","-m","package.module"]. For several steps write one script. List packages in requirements.txt. Print a short summary and write what matters to the kept paths. '
                                 'You receive the output and kept text, can change the draft and run again, then stage code and results for the owner. '
                                 'Never report a measurement that no run produced.')
                         focus=task.objective
@@ -1137,7 +1137,13 @@ class Runtime:
                             from .project_view import search
                             room=min(room,budget*2//5)
                             first=[h["path"] for h in search(view(self),focus[:2000],limit=12,room=20000)["hits"]]
-                        data["untrusted_files"]=context(draft,focus,room,first)
+                        files=draft
+                        if self.project_files:
+                            from .implementation import data_preview
+                            # A file the agent opened completely, and has not changed since, is already in project_reads.
+                            opened={r["path"]:r["text"] for r in data.get("project_reads",[]) if r.get("complete") and "text" in r}
+                            files=data_preview({k:v for k,v in draft.items() if v is None or opened.get(k)!=v})
+                        data["untrusted_files"]=context(files,focus,room,first)
         if self.known is None:
             if "untrusted_files" in data:
                 data["untrusted_files"]=rules.cleanse(data["untrusted_files"])
@@ -1448,7 +1454,10 @@ class Runtime:
                                             or "implementation" not in route.tools):
                                         refuse("Use the stage request exactly as described")
                                     # A file read completely may be replaced as a whole, like one shown from the start.
-                                    shown={**envelope["untrusted_files"],**{r["path"]:r["text"] for r in self.job.reads if r.get("complete")}}
+                                    # An older reading never hides the retained draft.
+                                    now=self.job.repair.get("draft",self.job.base)
+                                    shown={**envelope["untrusted_files"],**{r["path"]:r["text"] for r in self.job.reads
+                                           if r.get("complete") and r["text"]==now.get(r["path"])}}
                                     try:
                                         facts=(experiment if detail["name"]=="experiment" else stage)(
                                             self,task.id,detail["args"],self.job.base,shown,self.job.repair)
