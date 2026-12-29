@@ -1903,3 +1903,96 @@ div.stack.run-card {padding:0;border:0}
 .decision-row {display:flex;align-items:flex-start;gap:12px;padding:8px 0;border-top:1px solid var(--line)}
 .decision-row p {margin:2px 0 0;max-width:68ch}
 .decision-row strong {font-size:13px;overflow-wrap:anywhere}
+
+/* Goal or discussion */
+.icon {display:inline-grid;place-items:center;flex:none;width:20px;height:20px}
+.icon svg {width:100%;height:100%}
+.mode-cards {display:grid;grid-template-columns:1fr 1fr;gap:12px;width:min(560px,100%);margin-top:24px}
+.mode-card {justify-content:flex-start;align-items:flex-start;gap:12px;text-align:left;padding:15px 16px;border-radius:16px;background:var(--surface)}
+.mode-card strong {display:block;margin-bottom:2px}
+.mode-card .icon {width:22px;height:22px;color:var(--muted)}
+.mode-card[aria-pressed=true] {border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
+.mode-card[aria-pressed=true] .icon {color:var(--accent)}
+.mode-switch {display:flex;gap:2px;padding:3px;border-radius:18px;background:var(--panel)}
+.mode-switch[hidden] {display:none}
+.mode-switch button {padding:4px 12px;border:0;border-radius:15px;background:none;color:var(--muted);font-size:13px}
+.mode-switch button[aria-pressed=true] {background:var(--surface);color:var(--ink);font-weight:600;box-shadow:0 1px 3px #10142b1f}
+:root[data-theme=dark] .mode-switch button[aria-pressed=true] {background:var(--soft)}
+.brief-switch {display:flex;align-items:center;gap:6px;margin-left:8px;color:var(--muted);font-size:13px;white-space:nowrap;cursor:pointer}
+.brief-switch[hidden] {display:none}
+.brief-switch input {width:15px;height:15px;margin:0;accent-color:var(--accent)}
+.chat-tokens {font-size:12px}
+.broken-links {overflow-wrap:anywhere}
+.helper-line .muted.small {flex:none;white-space:nowrap}
+#goal-mode-label[hidden] {display:none}
+.chat-kind {display:inline-grid;align-self:center;color:var(--muted)}
+.chat-kind .icon {width:15px;height:15px}
+
+/* The room */
+.message.room-message {display:flex;gap:12px;max-width:100%;padding:0;background:none;border:0;box-shadow:none;animation:arrive .28s ease-out}
+.message.room-message>.agent-logo {margin-top:1px}
+.room-message>.grow {min-width:0}
+.room-name {display:flex;align-items:baseline;gap:8px;margin-bottom:3px;font-size:14px}
+.room-message .prose {font-size:15px;line-height:1.6}
+.message.room-message.room-plan {padding:18px 20px;border:1px solid var(--line);border-radius:16px;background:var(--surface)}
+.room-note {margin:0;text-align:center;font-size:13px;color:var(--muted)}
+.room-foot {display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px}
+.room-foot>button {border-radius:20px;font-size:13.5px;padding:8px 15px}
+.room-thinking {gap:12px}
+.room-thinking .thinking-indicator {padding:0}
+@keyframes arrive {from {opacity:0;transform:translateY(6px)}}
+@media(prefers-reduced-motion:reduce) {.message.room-message {animation:none}}
+@media(max-width:640px) {
+  .mode-cards {grid-template-columns:1fr;gap:8px}
+  .mode-switch button {padding:4px 9px}
+  .message.room-message.room-plan {padding:14px}
+}
+
+/* Options of one message */
+.chat-content {grid-template-columns:minmax(0,1fr)}
+.has-actions {position:relative}
+.message-actions {position:absolute;top:-17px;right:0;z-index:2;display:flex;gap:1px;padding:3px;border:1px solid var(--line);border-radius:12px;background:var(--surface);box-shadow:0 3px 12px rgb(0 0 0 / 9%);opacity:0;pointer-events:none;transition:opacity .12s}
+.has-actions:hover>.message-actions,.has-actions:focus-within>.message-actions,.has-actions.picked>.message-actions {opacity:1;pointer-events:auto}
+.message-actions button {display:grid;place-items:center;width:30px;height:28px;min-height:0;padding:0;border-radius:9px;color:var(--muted)}
+.message-actions button:hover,.message-actions button[aria-pressed=true] {background:var(--soft);color:var(--ink)}
+.message-actions button.done {color:var(--success)}
+.message-actions .icon,.message-marks .icon,.room-helper .icon,.pinned .icon {display:inline-grid}
+.message-actions svg {width:17px;height:17px}
+.message-marks {display:flex;gap:12px;margin-top:6px;font-size:12.5px;color:var(--muted)}
+.message-marks>span {display:inline-flex;align-items:center;gap:4px}
+.message-marks svg,.pinned summary svg,.helper-line svg {width:15px;height:15px}
+.reply-quote {display:block;max-width:100%;margin:0 0 7px;padding:3px 10px;overflow:hidden;border:0;border-left:3px solid var(--line);border-radius:0;background:none;color:var(--muted);font-size:13px;font-weight:400;text-align:left;text-overflow:ellipsis;white-space:nowrap}
+.has-actions.found {animation:found 1.8s ease-out}
+@keyframes found {0%,40% {background:var(--soft);box-shadow:0 0 0 10px var(--soft);border-radius:8px}}
+.reply-to {display:flex;align-items:center;gap:10px;margin-bottom:7px;padding:7px 8px 7px 13px;border-left:3px solid var(--muted);border-radius:4px 12px 12px 4px;background:var(--soft);font-size:13px}
+.reply-to[hidden] {display:none}
+.reply-to .grow {min-width:0;display:grid}
+.reply-to .grow span {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pinned {position:sticky;top:0;box-shadow:0 -14px 0 var(--bg);z-index:3;padding:8px 0;background:var(--bg);font-size:13px;color:var(--muted)}
+.pinned summary {display:flex;align-items:center;gap:6px;cursor:pointer}
+.pinned>button {display:flex;gap:8px;width:100%;margin-top:4px;overflow:hidden;font-size:13px;font-weight:400;text-align:left}
+.pinned>button span {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* Helpers */
+.room-helper {margin-left:34px;font-size:13.5px}
+.room-helper summary {cursor:pointer;list-style:none}
+.room-helper summary::-webkit-details-marker {display:none}
+.helper-line {display:flex;align-items:center;gap:8px;min-width:0}
+.helper-line strong {flex:none;font-weight:550}
+.helper-question {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.helper-line .thinking-indicator {flex:none;padding:0}
+.room-helper[open] .helper-question {visibility:hidden}
+.helper-body {margin:8px 0 4px;padding-left:14px;border-left:2px solid var(--line)}
+
+/* Plugins */
+.plugin-list {margin:10px 0 0;padding:0;list-style:none}
+.plugin-list li {display:flex;align-items:center;gap:12px;padding:6px 0}
+.plugin-list .grow,.plugin-tool .grow {display:grid;min-width:0}
+.plugin-tools {display:grid;gap:10px;max-height:46vh;overflow:auto}
+.plugin-tool {display:flex;align-items:flex-start;gap:10px;font-weight:400}
+.plugin-tool input {width:auto;margin-top:3px}
+@media(max-width:640px) {
+  .room-helper {margin-left:0}
+  .helper-line {flex-wrap:wrap}
+  .helper-question {display:none}
+}

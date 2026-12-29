@@ -372,3 +372,20 @@ def test_nothing_unread_is_called_already_judged():
     judged={"a.py":dict(diff="D1",text="x\nold"),"b.py":dict(diff="B",text="b"),"gone.py":dict(diff="G",text="g")}
     found=auto.since_last(judged,details,details["diffs"])
     assert "+new" in found["a.py"] and "b.py" not in found and found["c.csv"]=="C" and "Taken out" in found["gone.py"]
+
+
+def test_packages_with_odd_old_names_and_later_limits_are_resolved():
+    def page(name,versions):
+        def row(v):
+            file=f"{name}-{v}-py3-none-any.whl"
+            return dict(filename=file,url="https://files.pythonhosted.org/"+file,digests={},requires_python="")
+        releases={v:[row(v)] for v in versions}
+        releases["0.0.1"]=[dict(row("0.0.1"),filename=name+"-0.18-py36+-none-any.whl")]
+        return json.dumps(dict(releases=releases)).encode()
+    needs={"app/1.0":["base","tool"],"tool/1.0":["base<2"]}
+    def read(url):
+        what=url.removeprefix("https://pypi.org/pypi/").removesuffix("/json")
+        return json.dumps(dict(info=dict(requires_dist=needs.get(what)))).encode() if "/" in what else page(what,["1.0","2.0"] if what=="base" else ["1.0"])
+    assert {k:str(v[0]) for k,v in package_fetch.resolve(["app"],read).items()}=={"app":"1.0","base":"1.0","tool":"1.0"}
+    with pytest.raises(ValueError,match="No compatible wheel|Conflicting"):
+        package_fetch.resolve(["app","base>=2"],read)

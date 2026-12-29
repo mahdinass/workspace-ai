@@ -18,6 +18,8 @@ METADATA_ONLY={".pdf",".docx",".xlsx",".pptx",".parquet",".npy",".npz",".tif",".
 def setup(db):
     db.execute("CREATE TABLE IF NOT EXISTS conversations(id TEXT PRIMARY KEY, project TEXT, title TEXT, created REAL)")
     db.execute("CREATE TABLE IF NOT EXISTS conversation_runs(run TEXT PRIMARY KEY, conversation TEXT REFERENCES conversations(id))")
+    db.execute("CREATE TABLE IF NOT EXISTS room_runs(run TEXT PRIMARY KEY)")
+    db.execute("CREATE TABLE IF NOT EXISTS chat_brief(conversation TEXT PRIMARY KEY, used INTEGER)")
     db.execute("CREATE TABLE IF NOT EXISTS routing_choices(project TEXT PRIMARY KEY, body TEXT)")
     db.execute("CREATE TABLE IF NOT EXISTS run_routing(run TEXT PRIMARY KEY, body TEXT)")
 
@@ -38,25 +40,60 @@ def require(db, project, cid):
         raise PermissionError("Conversation outside project")
 
 
+def uses_brief(db,cid):
+    """Whether agents in this chat read the saved project brief. They do until the owner leaves it out."""
+    row=db.execute("SELECT used FROM chat_brief WHERE conversation=?",(cid,)).fetchone()
+    return not row or bool(row[0])
+
+
+def use_brief(db,cid,used):
+    db.execute("INSERT OR REPLACE INTO chat_brief VALUES(?,?)",(cid,int(used)))
+
+
+def spent(db,cid):
+    """Tokens that the subscriptions reported for this chat."""
+    at="json_extract(j.payload,'$.normalized_tokens."
+    rows=db.execute(f"""SELECT json_extract(j.payload,'$.provider'),sum({at}input_total')),sum({at}cache_read')),sum({at}output')) FROM conversation_runs c
+        JOIN journal j ON j.run=c.run WHERE c.conversation=? AND j.event='transport' AND json_type(j.payload,'$.normalized_tokens')='object' GROUP BY 1""",(cid,)).fetchall()
+    total=lambda i:sum(r[i] or 0 for r in rows)
+    return dict(input=total(1),cached=total(2),output=total(3),unreported=sorted(r[0] for r in rows if r[1] is None)) if rows else None
+
+
 def conversation(store, project, cid):
     with store.ledger.transaction() as db:
         setup(db)
         require(db,project,cid)
-        rows=db.execute("""SELECT j.event,j.payload,j.ts,r.id,r.status FROM conversation_runs cr
+        rows=db.execute("""SELECT j.event,j.payload,j.ts,r.id,r.status,j.seq FROM conversation_runs cr
             JOIN runs r ON cr.run=r.id JOIN journal j ON j.run=r.id WHERE cr.conversation=? AND r.project=?
-            AND j.event IN ('operator','steer','result','goal_answer') AND (j.event!='result' OR json_extract(j.payload,'$.request.task')='coordinator')
+            AND j.event IN ('operator','steer','result','goal_answer','room_message','room_plan','room_answer','room_note','room_helper','scan_note') AND (j.event!='result' OR json_extract(j.payload,'$.request.task')='coordinator')
             ORDER BY j.seq""",(cid,project)).fetchall()
-        runs=db.execute("SELECT r.id,r.status,r.started,EXISTS(SELECT 1 FROM journal j WHERE j.run=r.id AND j.event='goal') FROM conversation_runs cr JOIN runs r ON cr.run=r.id WHERE cr.conversation=? AND r.project=? ORDER BY r.started",(cid,project)).fetchall()
+        extra=[(event,rid,json.loads(raw)) for event,rid,raw in db.execute("""SELECT j.event,j.run,j.payload FROM conversation_runs cr
+            JOIN room_runs o ON o.run=cr.run JOIN journal j ON j.run=cr.run WHERE cr.conversation=?
+            AND j.event IN ('room_mark','room_reply','room_found') ORDER BY j.seq""",(cid,))]
+        runs=db.execute("SELECT r.id,r.status,r.started,EXISTS(SELECT 1 FROM journal j WHERE j.run=r.id AND j.event='goal'),r.id IN (SELECT run FROM room_runs) FROM conversation_runs cr JOIN runs r ON cr.run=r.id WHERE cr.conversation=? AND r.project=? ORDER BY r.started",(cid,project)).fetchall()
+        brief,tokens=uses_brief(db,cid),spent(db,cid)
         attachments={rid:json.loads(raw) for rid,raw in db.execute("""SELECT j.run,j.payload FROM journal j
             JOIN conversation_runs cr ON cr.run=j.run JOIN runs r ON r.id=j.run
             WHERE cr.conversation=? AND r.project=? AND j.event='attachments'""",(cid,project))}
     messages=[]
-    for event,raw,at,rid,status in rows:
+    for event,raw,at,rid,status,seq in rows:
         data=json.loads(raw)
         owner=event in ("operator","steer")
-        messages.append(dict(role="operator" if owner else event,text=data if owner else data["summary"],at=at,run=rid,status=status,
+        messages.append(dict(role="operator" if owner else event,text=data if owner else data["summary"],at=at,run=rid,status=status,id=seq,
                              attachments=attachments.get(rid,[]) if event=="operator" else []))
-    return dict(messages=messages,runs=[dict(id=rid,status=status,started=started,goal=bool(goal)) for rid,status,started,goal in runs])
+        if event.startswith("room_"):
+            messages[-1].update({k:data[k] for k in ("speaker","model","pages","title","kind","helper","broken") if data.get(k)})
+    known={x["id"]:x for x in messages}
+    helpers={(x["run"],x["helper"]):x for x in messages if x["role"]=="room_helper"}
+    for event,rid,data in extra:
+        if event=="room_found":
+            helpers[rid,data["helper"]].update(done=True,found=data["summary"],model=data["model"],pages=data["pages"],used=data["used"],broken=data.get("broken"),unread=data.get("unread"))
+        elif event=="room_mark":
+            known[data["message"]].update(pin=data["pin"],vote=data["vote"])
+        elif data["message"] in known and data["to"] in known:
+            to=known[data["to"]]
+            known[data["message"]]["reply_to"]=dict(id=to["id"],speaker=to.get("speaker","owner"),text=" ".join(to["text"].split())[:200])
+    return dict(messages=messages,brief=brief,tokens=tokens,runs=[dict(id=rid,status=status,started=started,goal=bool(goal),room=bool(room)) for rid,status,started,goal,room in runs])
 
 
 def legacy(store, project):
@@ -122,12 +159,14 @@ def project_view(store, m, candidates):
     pid=m.project.id
     with store.ledger.transaction() as db:
         setup(db)
-        conversations=[dict(id=cid,title=title,created=created) for cid,title,created in db.execute(
-            "SELECT id,title,created FROM conversations WHERE project=? ORDER BY created DESC",(pid,))]
+        # A chat is a discussion while its latest entry is one. Turning its plan into a goal makes it a goal chat.
+        conversations=[dict(id=cid,title=title,created=created,room=bool(room)) for cid,title,created,room in db.execute(
+            """SELECT id,title,created,(SELECT r.id IN (SELECT run FROM room_runs) FROM conversation_runs cr JOIN runs r ON r.id=cr.run
+               WHERE cr.conversation=conversations.id ORDER BY r.started DESC LIMIT 1) FROM conversations WHERE project=? ORDER BY created DESC""",(pid,))]
         # A run is named after what the owner asked. Runs of the saved brief have no message.
-        runs=[dict(id=rid,status=status,started=started,title=title) for rid,status,started,title in db.execute(
+        runs=[dict(id=rid,status=status,started=started,title=title or (room and "Discussion") or None,room=bool(room)) for rid,status,started,title,room in db.execute(
             """SELECT id,status,started,(SELECT substr(json_extract(j.payload,'$'),1,160) FROM journal j
-               WHERE j.run=runs.id AND j.event='operator' ORDER BY j.seq LIMIT 1)
+               WHERE j.run=runs.id AND j.event='operator' ORDER BY j.seq LIMIT 1),id IN (SELECT run FROM room_runs)
                FROM runs WHERE project=? ORDER BY started DESC""",(pid,))]
         remembered=[dict(kind=kind,run=rid,conversation=cid,text=text,at=at) for kind,rid,cid,text,at in db.execute(
             """SELECT j.event,r.id,cr.conversation,substr(CASE j.event WHEN 'steer' THEN json_extract(j.payload,'$')
@@ -151,12 +190,14 @@ def project_view(store, m, candidates):
         templates=strategy.library(db,m,recommended,config["template"])
         comparisons=strategy.benchmark(db,pid)
         lessons=strategy.repair_lessons(db,pid)
+        from . import plugins
+        connected=[dict(name=p["name"],tools=list(p["tools"]),by=p.get("by"),source=p.get("source")) for p in plugins.listing(db,pid)]
         speed=[v for v, in db.execute("""SELECT elapsed FROM calls JOIN runs ON calls.run=runs.id
             WHERE project=? AND outcome='returned' AND elapsed>0 ORDER BY calls.rowid DESC LIMIT 50""",(pid,))]
         speed.sort()
         duration=[speed[len(speed)//4],speed[3*len(speed)//4]] if len(speed)>=4 else None
     return dict(manifest=m.model_dump(), conversations=conversations, runs=runs, remembered=remembered, routing=route,registry=registry,
-                strategy=config,templates=templates,recommended=recommended,comparisons=comparisons,duration=duration,lessons=lessons,
+                strategy=config,templates=templates,recommended=recommended,comparisons=comparisons,duration=duration,lessons=lessons,plugins=connected,
                 candidates=[c.model_dump() for c in candidates], learning=history, legacy=legacy(store,pid))
 
 

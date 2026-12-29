@@ -223,6 +223,8 @@ def diagnose(result):
         return "Installation failed. Check requirements, wheel compatibility, lock integrity and package versions."
     if "ModuleNotFoundError" in output or "Cannot find module" in output:
         return "Missing import. Check module paths and declared dependencies."
+    if result.get("error")=="Download blocked":
+        return "The malware check stopped this download. Use another package or do without it."
     if "FAILED " in output or "AssertionError" in output or "not ok " in output:
         return "Test failure. Trace the failed expectation to the implementation."
     return "Command failed. Check arguments, configuration and source diagnostics."
@@ -254,17 +256,26 @@ def approve_packages(rt,task,base):
     def approve(plan):
         wanted=plan["python"]+plan["npm"]
         if not set(wanted)<=auto.cleared(rt):
-            answer=auto.packages(rt,task,plan) if getattr(rt,"auto",False) else None
+            free=getattr(rt,"full",False)
+            answer=auto.packages(rt,task,plan) if getattr(rt,"auto",False) and not free else None
             if answer and answer["decision"]!="approve":
                 raise Refused("The orchestrator declined these packages. "+answer["reason"][:150])
-            if not answer:
+            if not answer and not free:
                 rt.policy.decisions.request(dict(kind="package_download",project=m.project.id,run=rt.rid,
                                                  task=task,**plan),rt.stop,rt.patience())
-            rt.log("packages_approved",dict(task=task,packages=wanted,by="orchestrator" if answer else "owner"))
+            rt.log("packages_approved",dict(task=task,packages=wanted,by="scan" if free else "orchestrator" if answer else "owner"))
         rt.stop.gate()
         if not rt.policy.candidates(m) or snapshot(rt.policy.folder(m),m)!=base:
             raise PermissionError("Release or project changed")
     return approve
+
+
+def scanned(rt,task,result):
+    """Record what the check of a download found. The owner sees a line in the chat when something was stopped."""
+    if result.get("error")=="Download blocked":
+        rt.log("scan_note",dict(task=task,summary="A download was blocked. "+result["output"]+"."))
+    elif result.get("scan"):
+        rt.log("download_checked",dict(task=task,**result.pop("scan")))
 
 
 def experiment(rt,task,args,base,view,repair):
@@ -341,6 +352,7 @@ def experiment(rt,task,args,base,view,repair):
     results={}
     outcome=verify(rt.store.home,staged,"check",rt.stop,run,approve_packages(rt,task,base),repair,
                    timeout=minutes*60,memory=memory,data=data,keep=keep,results=results,tail=8000)
+    scanned(rt,task,outcome)
     rt.stop.gate()
     folder=rt.store.home/"experiments"/m.project.id/rt.rid/(task+"-"+str(number)+"-"+uuid.uuid4().hex[:8])
     for name,content in results.items():
@@ -449,6 +461,7 @@ def stage(rt,task,args,base,view=None,repair=None):
     else:
         required.update(scripts)
         result=verify(rt.store.home,staged,command,rt.stop,m.implementation_command,approve_packages(rt,task,base),session)
+        scanned(rt,task,result)
     receipt=dict(task=task,command=result["command"],checks=result,
                  hashes={n:seal(t) for n,t in changed.items()})
     history=repair.setdefault("history",[])
@@ -477,6 +490,9 @@ def stage(rt,task,args,base,view=None,repair=None):
                  contents={n:t for n,t in changed.items() if isinstance(t,str)})
     genuine|={n for n in assets if n in changed and assets[n] in [*produced.get(n,[]),*repair.get("results",{}).values()]}
     answer=auto.changes(rt,task,details,genuine,repair) if getattr(rt,"auto",False) else None
+    if not answer and getattr(rt,"full",False):
+        answer=dict(decision="approve",reason="The checks passed and no model could judge the change just now. You can undo it.")
+        rt.log("decision_made",dict(kind="apply_changes",by="orchestrator",task=task,files=sorted(changed),**answer))
     if answer and answer["decision"]=="revise":
         rt.log("changes_requested",dict(receipt,note=answer["note"],by="orchestrator"))
         repair.update(draft=staged,command=command)

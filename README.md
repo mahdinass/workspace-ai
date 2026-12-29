@@ -1,6 +1,6 @@
 # Workspace AI
 
-A local Windows dashboard that takes one goal for a project and lets a team of AI agents plan it, do it, test it and review it, using the Claude Code, Codex and Antigravity subscriptions you already have.
+A local Windows dashboard where a team of AI agents plans, does, tests and reviews one goal for a project, or where ChatGPT, Claude and Gemini discuss an idea with you. It uses the Claude Code, Codex and Antigravity subscriptions you already have.
 
 You choose a project and type what you want. An orchestrator splits the work, sends each part to a suitable model, and an independent reviewer checks the result before you see it. Agents propose file changes and run code only in a sandbox. The host program, not the agents, decides what reaches your disk.
 
@@ -14,8 +14,14 @@ You choose a project and type what you want. An orchestrator splits the work, se
 - **Three providers, one team.** Each step goes to an approved model that fits its difficulty. Planning gets a strong model, reading gets a cheap one. The reviewer works independently of the author.
 - **Works on real project files.** Agents search and read the project through the host, edit in a draft, and run tests and Python experiments in a Windows AppContainer without network access.
 - **Auto mode.** For long changes a cheap reader model summarizes the difference and the orchestrator approves, sends back or declines. Every decision is shown with its reason, and saved changes can be undone.
+- **Discussion room.** Each chat is a goal or a discussion. In a discussion the three models answer each other by name and you can join in at any time. A model can start helpers that research on the web or think longer. Longer talks end with a short conclusion, and a plan from the talk can start as a goal.
+- **Full autonomy, if you want it.** Agents can find, install and use public MCP plugins and packages without asking. Every download is first checked against the [OSV](https://osv.dev) malware list, with the rules of [GuardDog](https://github.com/DataDog/guarddog), and with Windows Defender when it is available. It is off by default. Read [Security](docs/SECURITY.md) before you turn it on.
 - **Numbers from real runs.** A result file must match the output of an experiment that ran. A retyped version is refused.
 - **Visible work.** A live map shows who is doing what and how many tokens each agent used.
+
+![A discussion that ended with a conclusion](docs/images/discussion.png)
+
+*Offline test run with scripted replies.*
 
 ## How it works
 
@@ -41,12 +47,14 @@ This is a working prototype that has been used by one person on one Windows 11 l
 
 | | Evidence |
 | --- | --- |
-| Automated tests | 527 offline tests. Models are scripted. The sandbox and browser tests use the real Windows AppContainer and Microsoft Edge. |
+| Automated tests | 601 offline tests. Models are scripted. The sandbox and browser tests use the real Windows AppContainer and Microsoft Edge. |
 | Research goal with real models | One reviewed comparison of three machine learning libraries from web sources, in 17 minutes. |
 | Coding goal with real models | One small Python benchmark on a public dataset: code, tests, experiments and report, ending in a reviewed answer. It took 112 minutes including waiting, 38 model calls and about 570,000 new tokens. The run also exposed several bugs, which were fixed along the way. |
 | Repair goal in auto mode | A follow-up that corrected one results file took 15 minutes, 12 calls and about 104,000 new tokens, without questions during the run. An earlier attempt was stopped because a bug in this program broke package installation. |
 | Second coding goal, without Claude | A similar small benchmark with Codex and Gemini in auto mode: 65 minutes, 45 calls, ending in a reviewed answer. 14 of the calls were wasted on refused replies and needless rounds. The causes found are fixed, but no real goal has run since. |
-| Not proven | Large codebases, days of continuous work, other computers, and answer quality compared with using one assistant directly. There is no benchmark for that yet. |
+| Discussions with real models | Three short ones. In the latest, a helper found and installed a public arXiv plugin by itself, two helpers searched papers with it, and the talk ended with a conclusion: four messages in about 10 minutes, with about 149,000 tokens reported (82,000 of them cached), not counting all of Gemini's use. |
+| Changed since then, tested offline only | Python plugins with common dependencies could not be installed, helpers' findings reached only the model that asked, and subscription checks before each call took longer. The automatic fact check at the end of a discussion has not run with real models either. |
+| Not proven | Goals that use plugins, large codebases, days of continuous work, other computers, and answer quality compared with using one assistant directly. There is no benchmark for that yet. |
 
 Known weak points: token use per goal is high, and prompts resend much of the same context. Changes meant to reduce this have not yet shown a saving in a real goal.
 
@@ -99,6 +107,8 @@ No test contacts a model provider. The tests that open Microsoft Edge are skippe
 | --- | --- |
 | `src/workspace_ai/control.py`, `goals.py`, `graph.py` | Running a goal: calls, waiting, retries, checkpoints |
 | `src/workspace_ai/auto.py` | Decisions in auto mode |
+| `src/workspace_ai/rooms.py`, `links.py` | Discussions, helpers, conclusions and link checks |
+| `src/workspace_ai/plugins.py`, `plugin_install.py`, `scan.py` | MCP plugins and the check of every download |
 | `src/workspace_ai/implementation.py`, `windows_box.py` | Drafts, checks, experiments and the sandbox |
 | `src/workspace_ai/project_view.py`, `project_recall.py` | What agents can see and remember |
 | `src/workspace_ai/providers.py`, `adapters.py`, `routing.py` | Provider tools and model choice |
@@ -110,6 +120,6 @@ No test contacts a model provider. The tests that open Microsoft Edge are skippe
 
 Built by [Mahdi Nasser](https://github.com/mahdinass) with extensive use of AI coding agents (Claude Code and Codex).
 
-Licensed under the [Apache License 2.0](LICENSE).
+Licensed under the [Apache License 2.0](LICENSE). `src/workspace_ai/guarddog/` contains rules and scoring from GuardDog by Datadog, under its own [license](src/workspace_ai/guarddog/LICENSE) and [notice](src/workspace_ai/guarddog/NOTICE).
 
 Claude, Codex, Gemini and Antigravity are products of their owners. This project is independent and not endorsed by them.

@@ -224,6 +224,7 @@ def verify(home,files,command,stop,custom=(),approve=None,repair=None,*,
     from .reliability import guard
     from .project_plan import detect,summary
     from .package_fetch import fetch
+    from .scan import Blocked
     import json
     if command not in ("check","test"):
         raise PermissionError
@@ -235,6 +236,7 @@ def verify(home,files,command,stop,custom=(),approve=None,repair=None,*,
     label=" && ".join(subprocess.list2cmdline(args) for args in plan["commands"])
     deps=summary(plan)
     needs=bool(plan["python"] or plan["node"])
+    checked=None
     reuse=needs and repair is not None and repair.get("approved")==plan
     if needs and not reuse:
         if not approve:
@@ -263,13 +265,17 @@ def verify(home,files,command,stop,custom=(),approve=None,repair=None,*,
                     shutil.copytree(repair["cache"].name,packages,dirs_exist_ok=True)
                     deps["resolved"]=repair["resolved"]
                 else:
-                    deps["resolved"]=fetch(plan,packages,stop)
+                    remarks=[]
+                    deps["resolved"]=fetch(plan,packages,stop,remarks=remarks)
+                    checked=dict(count=len(list(packages.iterdir())),remarks=remarks)
                     if repair is not None:
                         if "cache" in repair:
                             repair.pop("cache").cleanup()
                         repair["cache"]=tempfile.TemporaryDirectory(dir=home,prefix="verified-")
                         shutil.copytree(packages,repair["cache"].name,dirs_exist_ok=True)
                         repair.update(approved=plan,resolved=deps["resolved"])
+            except Blocked as exc:
+                return dict(command="dependencies",passed=False,tests=None,error="Download blocked",output=str(exc)[:500])
             except (httpx.HTTPError,ValueError,KeyError,TypeError,OSError) as exc:
                 if isinstance(exc,InterruptedError):
                     raise
@@ -306,6 +312,8 @@ def verify(home,files,command,stop,custom=(),approve=None,repair=None,*,
         tests=sum(int("".join(row)[:8]) for row in counts) if counts else None
         result=dict(command=label,passed=code==0,exit_code=code,tests=tests,output=output[-tail:],seconds=round(time.monotonic()-started,1),
                     dependencies=deps["npm"]+deps.get("resolved",[]))
+        if checked:
+            result["scan"]=checked
         if code:
             result["error"]=f"Exit {code}"
         return result

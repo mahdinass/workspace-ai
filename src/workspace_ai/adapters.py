@@ -62,14 +62,22 @@ def executable(registry, name):
     return path
 
 
+def together(*jobs):
+    """Independent read-only status commands side by side. Every one has to finish, and a failure of any is raised."""
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(len(jobs)) as pool:
+        waiting=[pool.submit(job) for job in jobs]
+    return [w.result() for w in waiting]
+
+
 def probe(path, provider, *, binding=False):
     from .providers import environment
     def call(args):
         return subprocess.run([str(path), *args], env=environment(), stdin=subprocess.DEVNULL,
                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=45)
-    version = call(["--version"])
-    auth = call({"claude": ["auth", "status", "--json"], "codex": ["login", "status"],
-                 "agy": ["login", "--status"]}[provider])
+    version, auth = together(lambda:call(["--version"]),
+        lambda:call({"claude": ["auth", "status", "--json"], "codex": ["login", "status"],
+                     "agy": ["login", "--status"]}[provider]))
     ok = auth.returncode == 0
     account=None
     subscription=None

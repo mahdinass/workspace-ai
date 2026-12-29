@@ -18,14 +18,16 @@ from .memory import Memory
 from .resources import sample
 from .context import MemoryItem
 from .providers import ROOT,STATE,inspect_provider
-from . import workspace, intelligence, strategy
+from . import workspace, intelligence, strategy, rooms, plugins
 from .dashboard_authority import DashboardAuthority, ReviewError
 
 
 def attach(app,authorize,controller=None,*,provider_reader=None,operator_reader=None):
     ctl=controller or Controller(Store())
     store=ctl.store
+    rooms.tidy(store)
     app.state.controller=ctl
+    checked={}      # Plugins the owner has just looked at. Only these can be added.
     operator=DashboardAuthority(ctl,ROOT,operator_reader)
     app.state.operator=operator
     def project(pid):
@@ -238,6 +240,36 @@ def attach(app,authorize,controller=None,*,provider_reader=None,operator_reader=
             from .goals import submit
             with ctl.lock:
                 return submit(ctl,m,b)
+        if op=="room":
+            with ctl.lock:
+                return rooms.submit(ctl,m,b)
+        if op=="room_mark":
+            return rooms.mark(store,m.project.id,b)
+        if op=="chat_brief":
+            with store.ledger.transaction() as db:
+                workspace.setup(db)
+                workspace.require(db,m.project.id,b["conversation"])
+                if not isinstance(b["use"],bool):
+                    raise ValueError
+                workspace.use_brief(db,b["conversation"],b["use"])
+            return dict(use=b["use"])
+        if op=="plugin_check":
+            found=plugins.check(plugins.Place(ctl.policy.folder(m),m),b["name"],b["start"])
+            token=secrets.token_urlsafe(16)
+            for _,unused in checked.values():
+                plugins.forget(unused)
+            checked.clear()
+            checked[token]=m.project.id,found
+            return dict(token=token,name=found["name"],tools=[dict(name=k,does=v["description"],reads=v["reads"]) for k,v in found["tools"].items()])
+        if op=="plugin_add":
+            pid,found=checked.get(b["token"],(None,None))
+            if pid!=m.project.id or b.get("approved") is not True:
+                raise PermissionError
+            result=plugins.add(store,pid,found,b["tools"])
+            checked.clear()
+            return result
+        if op=="plugin_remove":
+            return plugins.remove(store,m.project.id,b["name"])
         if op=="start":
             with ctl.lock:
                 return {"run":ctl.begin(m,b.get("conversation"))}

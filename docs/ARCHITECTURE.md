@@ -11,6 +11,10 @@ One Python process runs everything: a FastAPI server on `127.0.0.1`, the control
 5. **Review.** A reviewer sees the exact differences, experiment records and evidence, not only the author's description. A disputed point starts a new round. Finished work can be reused without another call.
 6. **Answer.** The reviewed answer and every step stay in the local journal.
 
+## A discussion
+
+A chat can be a discussion instead of a goal. One model speaks at a time, using a small model at medium effort, and names who should answer. A model that needs facts asks for a helper, which gets up to six calls and may use the web, project files and connected plugins within what the owner allowed. After three or more messages, a stronger model writes a conclusion. If no helper ran and the web is allowed, one checks the leading idea first. Addresses named in these answers are tried once, and missing pages are marked. A discussion does not edit project files itself. Plugins are programs of their own and are not limited this way.
+
 ## Main ideas
 
 - **Models return text, the host acts.** Provider tools run as one-shot processes with their own tools off, except web search and page reading when the owner allows the web.

@@ -41,7 +41,7 @@ const shots=path.join(__dirname,'../artifacts/v0.2/interaction');
   await chat.getByRole('button',{name:'Approve and apply'}).click();
   await page.getByRole('button',{name:'Save answer'}).waitFor();
   await chat.getByText('Reviewed answer').waitFor();
-  await chat.locator('.goal-sources>summary').click();
+  await chat.locator('.goal-sources:not(.goal-decisions)>summary').click();
   const rounds=chat.locator('.interaction-round');
   assert.equal(await rounds.count(),4);
   await rounds.last().locator('summary').click();

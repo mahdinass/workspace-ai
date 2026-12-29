@@ -29,6 +29,8 @@ class Grant(Strict):
     experiments: bool|None=Field(default=None,exclude_if=lambda value:value is None)
     # The orchestrator answers file-change and package questions of goals under this approval.
     auto: bool|None=Field(default=None,exclude_if=lambda value:value is None)
+    # Agents install and use plugins and packages themselves. scan.py checks each download instead of the owner.
+    full: bool=Field(default=False,exclude_if=lambda value:not value)
     shared: dict[Slug,Resource]={}
     project: Slug
     manifest_sha256: str = Field(pattern="^[0-9a-f]{64}$")

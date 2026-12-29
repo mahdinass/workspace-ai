@@ -477,6 +477,9 @@ class Runtime:
         self.project_files=False
         self.experiments=False
         self.auto=False
+        self.full=False
+        self.plugins=[]
+        self.kit=None
         self.review_unusable=False
         self.base=0
         self.prior={}
@@ -1898,7 +1901,9 @@ class Controller:
         if not self.policy.candidates(m):
             raise PermissionError("Provider release required")
         with self.store.ledger.transaction() as db:
-            if db.execute("SELECT 1 FROM operations WHERE project=? AND status='pending'",
+            from .workspace import setup
+            setup(db)
+            if db.execute("SELECT 1 FROM operations WHERE project=? AND status='pending' AND run NOT IN (SELECT run FROM room_runs)",
                           (m.project.id,)).fetchone():
                 raise PermissionError("Review pending operations")
         rid=uuid.uuid4().hex
@@ -1909,7 +1914,7 @@ class Controller:
             bind(db,m.project.id,rid,conversation)
             if goal:
                 steps.event(db,rid,"goal",goal)
-                steps.event(db,rid,"operator",goal["text"])
+                steps.event(db,rid,"operator",goal.get("label") or goal["text"])
                 if goal["files"]:
                     steps.event(db,rid,"attachments",[f["path"] for f in goal["files"]])
         self.spawn(rid)
@@ -2093,6 +2098,8 @@ class Controller:
                 store.status(rid,"cancelled" if stop.cancel.is_set() and not interrupted else "blocked")
         finally:
             done.set()
+            if rt is not None and rt.kit:
+                rt.kit.close()
             if owned and rt is not None and rt.persistent:
                 # No worker is left. Text-only calls of this goal cannot block the next one.
                 store.ledger.settle(rid,"Goal stopped before this call was confirmed")

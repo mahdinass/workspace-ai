@@ -24,7 +24,7 @@ const roles={coordinator:'Chat answers',planner:'Orchestrator',research:'Researc
 const terminal=new Set(['accepted','unverified','cancelled','blocked','answered','failed','rejected']);
 let token='', pid='', cid='', rid='', view='chat', tab='graph', projects=[], projectData=null, operations=null, providers=[], attachments=[];
 let busy=false, refreshing=false, polling=false, pollGeneration=0,sending=false, starting=false, timer=null, providerTimer=null, lastPoll='', routingDirty=false, fixture=false;
-let activityAgent='', inspectedTask='', memoryGeneration=0,memorySearching=false,detailFingerprint='',mapAgent='';
+let activityAgent='', inspectedTask='', memoryGeneration=0,memorySearching=false,detailFingerprint='',mapAgent='',pickedMode='';
 const stored=(key,fallback='')=>{try{return sessionStorage.getItem('workspace-v2-'+key)||fallback}catch{return fallback}};
 const persist=(key,value)=>{try{sessionStorage.setItem('workspace-v2-'+key,value)}catch{}};
 const themePref=()=>{try{return localStorage.getItem('workspace-theme')}catch{return null}};
@@ -66,11 +66,15 @@ function setNavigation(open){$('sidebar').classList.toggle('open',open);$('nav-b
 $('menu').onclick=()=>setNavigation(!$('sidebar').classList.contains('open'));
 $('close-nav').onclick=$('nav-backdrop').onclick=()=>setNavigation(false);
 // The map sits beside the chat whenever the open conversation has agents to show.
-function mapRun(){return projectData?.conversation?.runs?.find(run=>run.id===rid&&!['chat'].includes(run.status)&&(run.goal||taskNodes().some(t=>t.id!=='coordinator')))}
+function mapRun(){return projectData?.conversation?.runs?.find(run=>run.id===rid&&!run.room&&!['chat'].includes(run.status)&&(run.goal||taskNodes().some(t=>t.id!=='coordinator')))}
 // An agent whose request is on the owner's desk is not working, so the map must not show it as busy.
 function currentTeam(run){
   const asked=Object.values(operations?.decisions||{}).filter(d=>run&&d.run===run.id).map(d=>d.task);
   const group=WorkspaceVisuals.team(taskNodes(),operations?.events,{...run,status:operations?.status,asked,usage:operations?.usage});
+  if(taskNodes().some(t=>t.id.startsWith('room-'))){
+    // Participants of a discussion are equals. Nobody plans or reviews.
+    group.members=group.members.filter(m=>m.id.startsWith('room-')).map(m=>({...m,role:'Participant',name:m.id==='room-plan'?'Plan':voices[m.task.provider]+(m.id.startsWith('room-help')?'’s helper':'')||'Model',level:0,inputs:[]}));group.links=[];
+  }
   for(const member of group.members){member.task.name=member.name;member.task.tokens=member.tokens}
   return group;
 }
@@ -119,7 +123,7 @@ async function lock(){
 }
 $('lock').onclick=lock;
 async function changeProject(project,conversation='',run=''){
-  pid=project;cid='';rid='';mapAgent='';projectData=null;operations=null;attachments=[];routingDirty=false;lastPoll='';activityAgent='';memoryGeneration++;memorySearching=false;closeActivityDetail();
+  pid=project;pickedMode='';cid='';rid='';mapAgent='';projectData=null;operations=null;attachments=[];routingDirty=false;lastPoll='';activityAgent='';memoryGeneration++;memorySearching=false;closeActivityDetail();
   $('send').disabled=true;$('attach-file').disabled=true;$('recall').disabled=true;$('gate').textContent='Checking project access';
   persist('project',pid);persist('conversation','');persist('run','');
   $('memory-query').value='';renderMemoryEmpty();$('file-preview').hidden=true;$('message').value='';clear($('event-detail'));$('event-detail').hidden=true;
@@ -138,11 +142,11 @@ function renderSidebar(){
   $('new-chat').disabled=!pid;
   const rows=projectData?.conversations||[];
   const choices=rows.map(c=>{const el=button('',()=>selectConversation(c.id),c.id===cid?'selected':''),day=new Date(c.created*1000);
-    return add(el,node('span','chat-name',c.title),c.created>1e6?node('time','',day.toDateString()===new Date().toDateString()?day.toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}):day.toLocaleDateString([],{day:'numeric',month:'short'})):null)});
+    return add(el,c.room?add(node('span','chat-kind'),icon('talk'),node('span','sr-only','Discussion')):null,node('span','chat-name',c.title),c.created>1e6?node('time','',day.toDateString()===new Date().toDateString()?day.toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}):day.toLocaleDateString([],{day:'numeric',month:'short'})):null)});
   if(projectData?.legacy.length)choices.push(button('Earlier messages',()=>selectConversation('legacy'),cid==='legacy'?'selected':''));
   clear($('history'),...(choices.length?choices:[node('p','small muted',pid?'Your chats appear here.':'Create a project to begin.')]));
 }
-async function selectConversation(id){cid=id;persist('conversation',cid);attachments=[];lastPoll='';chooseView('chat');await safe(()=>poll(true));await followConversation()}
+async function selectConversation(id){cid=id;pickedMode='';persist('conversation',cid);attachments=[];lastPoll='';chooseView('chat');await safe(()=>poll(true));await followConversation()}
 // Show the newest run of the conversation that is open, not of one opened earlier.
 async function followConversation(){
   const runs=projectData?.conversation?.runs||[];
@@ -176,6 +180,9 @@ async function poll(force=false){
     const stalled=ops.attached&&ops.events?.length&&Date.now()/1000-ops.events.at(-1).at>90;
     const signature=JSON.stringify([data?.conversations,data?.runs,data?.conversation,data?.legacy,data?.routing,ops.status,ops.stage,ops.attached,ops.events,ops.decisions,ops.access,ops.operator,ops.quota_waits,stalled,ops.forecasts]);
     if(force||lastPoll!==signature){renderSidebar();renderView(force);renderInspector();lastPoll=signature}
+    // A discussion that turns into a goal goes on in the same chat, so the view goes along.
+    const shown=data?.conversation?.runs.find(r=>r.id===rid),next=data?.conversation?.runs.at(-1);
+    if(shown&&next&&next.id!==rid&&!terminal.has(next.status)&&(shown.room||next.room)&&terminal.has(shown.status))setRun(next.id);
   }catch(error){if(generation===pollGeneration){$('connection').textContent='Connection interrupted';$('connection-dot').classList.add('off');message(error.message,true)}}finally{if(generation===pollGeneration)polling=false}
 }
 function accessNote(ops){
@@ -214,12 +221,116 @@ const progressText={
   changes_requested:d=>d.by==='orchestrator'?'The orchestrator asked for a correction.':'Revising the file changes as you asked.',
   changes_applied:d=>d.by==='orchestrator'?'The orchestrator approved the changes. They are saved.':'Your approved changes are saved.',
   changes_declined:()=>'The orchestrator left out a change.',
-  packages_approved:d=>d.by==='orchestrator'?'The orchestrator allowed the packages the project needs.':'The packages are allowed.',
+  download_checked:d=>'Checked '+d.count+(d.count===1?' download':' downloads')+' for malware. Nothing was blocked.',
+  scan_note:d=>d.summary,
+  plugin_added:d=>'Added the plugin '+d.name+'.',
+  packages_approved:d=>d.by==='scan'?'Checking the packages for malware before they are used.':d.by==='orchestrator'?'The orchestrator allowed the packages the project needs.':'The packages are allowed.',
   steer:()=>'Your guidance will be used in the next step.',
   memory_resumed:()=>'Enough memory is free again. Continuing.'
 };
 function currentGoal(){
   return projectData?.conversation?.runs?.find(r=>r.goal&&!terminal.has(r.status)&&!(r.id===rid&&operations?.continuable));
+}
+// Discussions. The same three subscriptions, under the names people know from their own apps.
+const voices={codex:'ChatGPT',claude:'Claude',agy:'Gemini'};
+const icon=name=>{const mark=node('span','icon'),art=document.createElementNS('http://www.w3.org/2000/svg','svg'),use=document.createElementNS('http://www.w3.org/2000/svg','use');
+  art.setAttribute('viewBox','0 0 24 24');art.setAttribute('aria-hidden','true');use.setAttribute('href','#icon-'+name);art.append(use);mark.append(art);return mark};
+const currentRoom=()=>projectData?.conversation?.runs?.find(r=>r.room&&!terminal.has(r.status));
+const roomMode=()=>currentRoom()?true:currentGoal()?false:pickedMode?pickedMode==='room':!!projectData?.conversations?.find(c=>c.id===cid)?.room;
+// The saved project brief can stay out of one chat. A new chat remembers the choice until its first message.
+let pickedBrief=null;
+const briefOn=()=>{const scope=pid+'/'+cid;return pickedBrief?.scope===scope?pickedBrief.use:projectData?.conversation?.brief!==false};
+$('use-brief').onchange=()=>safe(async()=>{
+  const project=pid,conversation=cid,use=$('use-brief').checked;pickedBrief={scope:project+'/'+conversation,use};
+  if(!conversation||conversation==='legacy')return;
+  try{await command({op:'chat_brief',project,conversation,use});await poll(true)}finally{if(sameScope(project,conversation)){pickedBrief=null;renderChat()}}
+});
+function pickMode(mode){pickedMode=mode;renderChat();$('message').focus()}
+document.querySelectorAll('#chat-mode [data-mode]').forEach(el=>el.onclick=()=>pickMode(el.dataset.mode));
+// True when agents may work now. Otherwise the one approval screen is shown.
+async function agentsReady(project=pid,conversation=cid){
+  if(operations?.access.routes)return true;
+  if(!operations?.operator?.remembered||operations.operator.outdated){if(operations?.operator?.enabled)await openStart();return false}
+  try{await command({op:'operator_restore',project})}catch{if(sameScope(project,conversation))await openStart();return false}
+  return sameScope(project,conversation);
+}
+const roomAction=(op,body)=>safe(async()=>{
+  const project=pid,conversation=cid;if(sending)return;sending=true;renderChat();
+  try{if(!await agentsReady(project,conversation))return;const result=await command({op,project,conversation,...body});if(sameScope(project,conversation)){pickedMode='';setRun(result.run)}}
+  finally{sending=false;await poll(true);renderChat()}
+});
+// What the owner can do with one message. The buttons appear on hover, on a click and with the keyboard.
+let replyTo=null,pickedMessage=null;
+const nameOf=item=>voices[item.speaker]||'You',plainText=text=>text.replace(/[*_`#>]+/g,'').replace(/\s+/g,' ').trim();
+const markMessage=(item,change)=>safe(async()=>{await command({op:'room_mark',project:pid,conversation:cid,message:item.id,...change});await poll(true)});
+function setReply(item){replyTo=item?{id:item.id,name:nameOf(item),text:plainText(item.text).slice(0,160),scope:pid+'/'+cid}:null;renderReply();if(item)$('message').focus()}
+function renderReply(){
+  if(replyTo&&replyTo.scope!==pid+'/'+cid)replyTo=null;
+  const host=$('reply-to');host.hidden=!replyTo;if(!replyTo){clear(host);return}
+  const close=button('×',()=>setReply(null),'quiet');close.setAttribute('aria-label','Do not reply to this message');
+  clear(host,add(node('div','grow'),node('strong','','Reply to '+(replyTo.name==='You'?'your message':replyTo.name)),node('span','muted',replyTo.text)),close);
+}
+function showMessage(id){const el=$('chat-content').querySelector('[data-message="'+id+'"]');if(!el)return;el.scrollIntoView({block:'center'});el.classList.remove('found');void el.offsetWidth;el.classList.add('found')}
+function withActions(el,item){
+  const own=!item.speaker,act=(mark,label,fn,on)=>{const b=add(button('',fn,'quiet'),icon(mark));b.title=label;b.setAttribute('aria-label',label);if(on!==undefined)b.setAttribute('aria-pressed',String(on));return b};
+  const bar=add(node('div','message-actions'),act('reply','Reply',()=>setReply(item)),
+    act('pin',item.pin?'Unpin':'Pin',()=>markMessage(item,{pin:!item.pin}),!!item.pin),
+    own?null:act('up','Good point',()=>markMessage(item,{vote:item.vote==='up'?null:'up'}),item.vote==='up'),
+    own?null:act('down','Not helpful',()=>markMessage(item,{vote:item.vote==='down'?null:'down'}),item.vote==='down'),
+    act('copy','Copy',event=>{const b=event.currentTarget;navigator.clipboard.writeText(item.text).then(()=>{b.classList.add('done');b.title='Copied';setTimeout(()=>{b.classList.remove('done');b.title='Copy'},1500)},()=>message('Copying is not available here.',true))}));
+  bar.setAttribute('role','group');bar.setAttribute('aria-label','Message options');
+  el.dataset.message=item.id;el.classList.add('has-actions');if(pickedMessage===item.id)el.classList.add('picked');
+  if(item.reply_to){const quote=button(voices[item.reply_to.speaker]?voices[item.reply_to.speaker]+': '+plainText(item.reply_to.text):plainText(item.reply_to.text),()=>showMessage(item.reply_to.id),'reply-quote');quote.title='Show this message';(el.querySelector('.grow')||el).prepend(quote)}
+  if(item.pin||item.vote){const marks=add(node('div','message-marks'),item.pin?add(node('span'),icon('pin'),node('span','','Pinned')):null,item.vote?add(node('span'),icon(item.vote),node('span','sr-only',item.vote==='up'?'You found this good':'You found this not helpful')):null);(el.querySelector('.grow')||el).append(marks)}
+  el.addEventListener('click',event=>{
+    if(event.target.closest('a,button,summary,details')||String(getSelection()))return;
+    const open=pickedMessage!==item.id;pickedMessage=open?item.id:null;
+    for(const other of document.querySelectorAll('.has-actions.picked'))other.classList.remove('picked');el.classList.toggle('picked',open);
+  });
+  return add(el,bar);
+}
+const brokenLinks=item=>item.broken?.length?node('p','small muted broken-links','Does not open: '+item.broken.join(', ')):null;
+// A helper is one quiet line. Its answer opens on click.
+function helperMessage(item,run){
+  const who=voices[item.speaker]||'A model',stopped=!item.done&&(!run||terminal.has(run.status));
+  const title=item.done?(item.found?who+'’s helper '+(item.kind==='think'?'thought about this':item.kind==='check'?'checked the leading idea':'looked this up'):who+'’s helper found no answer'):stopped?who+'’s helper was stopped':who+'’s helper is '+(item.kind==='think'?'thinking about this':item.kind==='check'?'checking the leading idea':'looking this up');
+  const line=add(node('summary'),add(node('span','helper-line'),icon(item.kind==='think'?'think':'search'),node('strong','',title),item.kind==='check'?node('span','grow'):node('span','muted helper-question',plainText(item.text)),item.broken?.length?node('span','muted small',item.broken.length===1?'1 link does not open':item.broken.length+' links do not open'):null,item.done||stopped?null:add(node('span','thinking-indicator'),node('i'),node('i'),node('i'))));
+  const used=(item.used||[]).filter(x=>x!=='Nothing');
+  const el=add(node('details','room-helper'),line,add(node('div','helper-body'),item.kind==='check'?null:node('p','muted',item.text),item.found?WorkspaceVisuals.markdown(item.found):null,
+    item.unread?node('p','small muted','No opened page is on record. Details may come from search previews only.'):null,brokenLinks(item),
+    used.length?node('p','small muted','Used: '+listNames(used)):null,item.pages?.length?WorkspaceVisuals.linkList(item.pages):null));
+  if(item.model)el.title=item.model;return el;
+}
+function pinnedMessages(items){
+  return add(node('details','pinned'),add(node('summary'),icon('pin'),node('span','',items.length===1?'1 pinned message':items.length+' pinned messages')),
+    ...items.map(item=>add(button('',event=>{event.currentTarget.closest('details').open=false;showMessage(item.id)},'quiet'),node('strong','',nameOf(item)),node('span','muted',plainText(item.text).slice(0,160)))));
+}
+function roomMessage(item){
+  if(item.role==='room_note'){const note=node('p','room-note',item.text);return note}
+  if(item.role==='room_helper')return helperMessage(item,projectData?.conversation?.runs?.find(r=>r.id===item.run));
+  const plan=item.role==='room_plan',answer=item.role==='room_answer',name=voices[item.speaker]||'Model';
+  const body=add(node('div','grow'),add(node('div','room-name'),node('strong','',plan?'The plan':answer?'Conclusion':name),plan||answer?node('span','muted small','written by '+name):null),WorkspaceVisuals.markdown(item.text),brokenLinks(item));
+  if(item.pages?.length)body.append(add(node('details','goal-sources'),node('summary','',item.pages.length+(item.pages.length===1?' page read':' pages read')),WorkspaceVisuals.linkList(item.pages)));
+  const el=add(node('article','message room-message'+(plan?' room-plan':answer?' room-plan room-answer':'')),WorkspaceVisuals.logo(item.speaker),body);
+  el.title=formatTime(item.at)+(item.model?', '+item.model:'');return withActions(el,item);
+}
+// Below the last message: who is thinking, or how the owner can go on.
+function roomFoot(run){
+  const active=run.id===rid&&!!operations,events=active?operations.events||[]:[];
+  if(!terminal.has(run.status)){
+    if(run.status==='paused')return add(node('div','room-foot'),node('span','muted small','Paused'),button('Go on',()=>safe(async()=>{await command({op:'control',run:run.id,action:'resume'});await poll(true)}),'quiet'));
+    const turn=events.findLast(e=>e.event==='room_turn')?.data,name=voices[turn?.speaker];
+    const helping=events.filter(e=>['room_turn','room_helper','room_found'].includes(e.event)).at(-1)?.event==='room_helper';
+    const foot=add(node('div','room-foot room-thinking'),turn?WorkspaceVisuals.logo(turn.speaker):null,node('span','muted small',operations?.quota_waits?.length&&active?'Waiting for free memory on this computer':name?name+(turn.plan?' is writing the plan':turn.answer&&!helping?' is writing the conclusion':helping?' is waiting for a helper':' is thinking'):'The room is filling up'),
+      add(node('div','thinking-indicator'),node('i'),node('i'),node('i')));
+    foot.setAttribute('role','status');return foot;
+  }
+  const plan=projectData.conversation.messages.some(m=>m.run===run.id&&m.role==='room_plan'),options=events.find(e=>e.event==='room')?.data;
+  if(plan&&options?.start&&!events.some(e=>e.event==='room_note'&&e.data.summary.startsWith('The goal did not start')))return add(node('div','room-foot'),node('span','muted small','Starting the goal'));
+  return add(node('div','room-foot'),
+    plan?button('Start this goal',()=>roomAction('goal',{plan:run.id}),'primary'):null,
+    button('Keep talking',()=>roomAction('room',{go_on:true})),
+    plan?null:button('Make a plan',()=>roomAction('room',{plan:true})));
 }
 const listNames=items=>items.length<2?items[0]||'':items.slice(0,-1).join(', ')+' and '+items.at(-1);
 function viewCapture(id,info){
@@ -234,6 +345,7 @@ function viewCapture(id,info){
     dialog.onclose=()=>dialog.remove();document.body.append(dialog);dialog.showModal();
   }));
 }
+const fullOn=()=>operations?.operator?.profile?.full===true;
 const autoOn=()=>operations?.operator?.profile?.auto===true&&projectData?.manifest?.execution_profile==='implementation';
 // What was decided for the owner and why. A saved batch can be taken back once no goal is running.
 function goalDecisions(id,events){
@@ -362,35 +474,51 @@ function runCard(run){
     button(run.status==='waiting'?'Review':'Open',open,run.status==='waiting'?'primary':'quiet'));
 }
 function chatMessage(item){
+  if(item.role.startsWith('room_'))return roomMessage(item);
+  if(item.role==='scan_note')return node('p','room-note',item.text);
   const own=item.role==='operator',bubble=node('article','message '+(own?'operator':'coordinator'));
   bubble.title=formatTime(item.at);
   add(bubble,node('span','sr-only',own?'You said':'Answer'),own?node('div','body',item.text):WorkspaceVisuals.markdown(item.text));
   if(item.attachments?.length)bubble.append(node('p','small muted','Attached: '+item.attachments.join(', ')));
-  return bubble;
+  return own&&projectData?.conversation?.runs?.find(r=>r.id===item.run)?.room?withActions(bubble,item):bubble;
 }
 const examples=[['Research a question','Research this question and write a clear report with sources: …'],['Improve the project','Improve this in the project, test it and show me the changes: …'],['Explain something','Explain this so a beginner understands it: …']];
+const talkExamples=[['Find ideas','Let’s find ideas for: …'],['Compare options','Help me choose between: …'],['Challenge my idea','Here is my idea. What is wrong with it, and how could it be better? …']];
+function modeCards(room){
+  const card=(mode,mark,title,text)=>{const el=add(button('',()=>pickMode(mode),'mode-card'),icon(mark),add(node('span','grow'),node('strong','',title),node('span','muted small',text)));el.setAttribute('aria-pressed',String(room===(mode==='room')));return el};
+  return add(node('div','mode-cards'),card('goal','goal','Goal','Agents plan it, do the work and check each other.'),card('room','talk','Discussion','Talk it through with ChatGPT, Claude and Gemini.'));
+}
+const atWork=()=>!!(currentGoal()||currentRoom());
 function renderChat(){
   const host=$('chat-content'),scroll=$('chat-scroll');const bottom=scroll.scrollHeight-scroll.scrollTop-scroll.clientHeight<110;
   const messages=cid==='legacy'?projectData?.legacy||[]:projectData?.conversation?.messages||[],runs=projectData?.conversation?.runs||[];
   const parts=[],part=(key,state,build)=>parts.push({key:String(key),state:JSON.stringify(state),build});
   if(!messages.length&&!runs.length&&!sending){
-    if(pid)part('welcome',pid,()=>add(node('div','welcome'),add(node('div','welcome-team'),...['claude','codex','agy'].map(p=>WorkspaceVisuals.logo(p,'large'))),
-      node('h1','','What should we get done?'),node('p','muted','Describe a goal. Claude, Codex and Gemini plan it, do the work and check each other.'),
-      add(node('div','examples'),...examples.map(([label,text])=>button(label,()=>{$('message').value=text;$('message').focus();const at=text.indexOf('…');if(at>=0)$('message').setSelectionRange(at,at+1);updateSend()})))));
+    const room=roomMode();
+    if(pid)part('welcome',[pid,room],()=>add(node('div','welcome'),add(node('div','welcome-team'),...['claude','codex','agy'].map(p=>WorkspaceVisuals.logo(p,'large'))),
+      node('h1','',room?'What should we talk about?':'What should we get done?'),modeCards(room),
+      add(node('div','examples'),...(room?talkExamples:examples).map(([label,text])=>button(label,()=>{$('message').value=text;$('message').focus();const at=text.indexOf('…');if(at>=0)$('message').setSelectionRange(at,at+1);updateSend()})))));
     else part('welcome','none',projectCard);
   }
   // Progress signals arrive every second. Only the parts that really changed are redrawn, so reading and selecting stay undisturbed.
   const steps=(operations?.events||[]).filter(e=>e.event!=='progress');
   const live=runs.some(run=>run.id===rid&&!terminal.has(run.status))&&taskNodes().map(t=>[t.id,t.status,WorkspaceVisuals.doing({task:t,role:''})]);
   const runPart=run=>{
+    if(run.room){if(run===runs.at(-1)&&!sending)part('run-'+run.id,[run,run.id===rid&&[operations?.status,steps.length,steps.at(-1)?.seq,operations?.quota_waits]],()=>{const foot=roomFoot(run);foot.dataset.run=run.id;return foot});return}
     if(run.goal)part('run-'+run.id,[run,run.id===rid&&[operations?.status,operations?.continuable,steps.length,steps.at(-1)?.seq,live,operations?.decisions,operations?.quota_waits,operations?.stage,operations?.access.routes]],()=>{const card=goalCard(run);card.classList.add('run-card');card.dataset.run=run.id;return card});
     else if(!['answered','chat'].includes(run.status))part('run-'+run.id,run,()=>runCard(run));
   };
+  const pinned=messages.filter(item=>item.pin);
+  if(pinned.length)part('pinned',pinned.map(item=>item.id),()=>pinnedMessages(pinned));
   messages.forEach((item,index)=>{
-    part('message-'+index,[item.run,item.at,item.text.length,item.attachments],()=>chatMessage(item));
+    const helperRun=item.role==='room_helper'&&runs.find(r=>r.id===item.run)?.status;
+    part('message-'+index,[item.run,item.at,item.text.length,item.attachments,item.pin,item.vote,item.reply_to?.id,item.done,helperRun],()=>chatMessage(item));
     if(!messages.slice(index+1).some(later=>later.run===item.run)){const run=runs.find(r=>r.id===item.run);if(run)runPart(run)}
   });
   for(const run of runs)if(!messages.some(item=>item.run===run.id))runPart(run);
+  const used=projectData?.conversation?.tokens;
+  if(used&&!atWork())part('tokens',used,()=>{const n=x=>x.toLocaleString('en-US');const el=node('p','room-note chat-tokens',n(used.input+used.output)+' tokens used in this chat');
+    el.title=n(used.input)+' read, '+n(used.cached)+' of them from the cache at a lower rate. '+n(used.output)+' written.'+(used.unreported.length?' '+listNames(used.unreported.map(p=>voices[p]||p))+' does not report what it reads.':'');return el});
   if(sending)part('sending',1,()=>add(node('div','thinking-indicator'),node('i'),node('i'),node('i'),node('span','sr-only','Sending')));
   // Keep what the owner has opened or is typing while live updates redraw a part.
   const typing=document.activeElement?.dataset?.note,caret=typing&&document.activeElement.selectionStart;
@@ -409,13 +537,17 @@ function renderChat(){
     // A finished answer is read from its beginning.
     if(answered&&!present.has(answered.dataset.part)&&present.size&&!sending)answered.scrollIntoView({block:'start'});else scroll.scrollTop=scroll.scrollHeight;
   }
-  const goal=currentGoal();
-  updateSend();$('message').disabled=!pid||sending;$('attach-file').disabled=!pid||sending||!operations?.access.routes||!!goal;
+  const goal=currentGoal(),talk=currentRoom(),room=roomMode(),running=goal||talk;
+  updateSend();$('message').disabled=!pid||sending;$('attach-file').disabled=!pid||sending||!operations?.access.routes||!!running;
   $('goal-mode').disabled=!!goal||sending;
-  $('stop-goal').hidden=!goal;$('stop-goal').onclick=()=>safe(async()=>{await command({op:'control',run:goal.id,action:'cancel'});await poll(true)});
-  $('message').placeholder=goal?'Add guidance for the agents':messages.length?'Ask a follow-up or set a new goal':'Describe what you want done';
-  $('compose-hint').textContent=!pid?'Create a project to begin.':autoOn()?'Auto mode is on. You can undo saved changes.':'Your files change only after you approve.';
-  renderAttachments();
+  $('goal-mode-label').hidden=room;
+  $('chat-mode').hidden=!pid||!(messages.length||runs.length||sending);
+  document.querySelectorAll('#chat-mode [data-mode]').forEach(el=>{el.setAttribute('aria-pressed',String((el.dataset.mode==='room')===room));el.disabled=!!running||sending||cid==='legacy'});
+  $('brief-switch').hidden=!pid||cid==='legacy';$('use-brief').checked=briefOn();$('use-brief').disabled=!!goal||sending;
+  $('stop-goal').hidden=!running;$('stop-goal').onclick=()=>safe(async()=>{await command({op:'control',run:running.id,action:'cancel'});await poll(true)});
+  $('message').placeholder=room?(talk?'Join in':messages.length?'Say something to the room':'What is on your mind?'):goal?'Add guidance for the agents':messages.length?'Ask a follow-up or set a new goal':'Describe what you want done';
+  $('compose-hint').textContent=!pid?'Create a project to begin.':fullOn()?room?'Full autonomy is on. Helpers can add and use plugins.':'Full autonomy is on. You can undo saved changes.':room?projectData?.plugins?.length?'They talk here. Helpers can use your plugins.':'They only talk here. No files are changed.':autoOn()?'Auto mode is on. You can undo saved changes.':'Your files change only after you approve.';
+  renderAttachments();renderReply();
 }
 function updateSend(){
   const open=operations?.access.routes||operations?.operator?.remembered||operations?.operator?.enabled&&$('message').value.trim();
@@ -529,6 +661,9 @@ async function openOperator(sendAfter=false){
   const [auto,autoLabel]=operatorCheck('Auto mode: the orchestrator decides about file changes and downloads, so nobody waits for you');
   auto.checked=saved?.auto!==false;autoLabel.hidden=measureLabel.hidden;
   profile.addEventListener('change',()=>{measureLabel.hidden=autoLabel.hidden=profile.value!=='implementation'});
+  const [full,fullLabel]=operatorCheck('Full autonomy: agents install and use plugins and packages themselves, and save changes without asking');full.checked=!!saved?.full;
+  const covered=()=>{openWebLabel.hidden=lookLabel.hidden=recallLabel.hidden=full.checked;measureLabel.hidden=autoLabel.hidden=full.checked||profile.value!=='implementation'};
+  full.onchange=covered;profile.addEventListener('change',covered);
   const [desktop,desktopLabel]=operatorCheck('Let agents check the status of desktop control, without clicks or screenshots');
   desktop.checked=!!saved?.desktop_status;
   const pages=node('textarea');pages.value=(saved?.browser_pages||[]).join('\n');
@@ -566,6 +701,7 @@ async function openOperator(sendAfter=false){
   advanced.append(fields,node('h3','','Models'),editors);
   const summary=node('p','small muted','Checking your subscriptions…');
   const chosen=new Map();
+  covered();
   const next=button('Continue',async()=>{
     next.disabled=true;$('operator-error').textContent='';
     try{
@@ -575,7 +711,7 @@ async function openOperator(sendAfter=false){
       const limits=Object.fromEntries(Object.entries(limitInputs).map(([key,input])=>[key,Number(input.value)]));
       const review=await command({op:'operator_prepare',project,sensitivity:classification.value,
         budget:continuous.checked||unlimited.checked?'unlimited':Number(budget.value),continuous_workflow:continuous.checked,
-        limits,routes,until_revoked:remember.checked,open_web:openWeb.checked,project_files:look.checked,experiments:measure.checked,auto:auto.checked,desktop_status:desktop.checked,
+        limits,routes,until_revoked:remember.checked,full:full.checked,open_web:openWeb.checked,project_files:look.checked,experiments:measure.checked,auto:auto.checked,desktop_status:desktop.checked,
         browser_interaction:interactive.checked,desktop_app:profile.value==='implementation'?appPath.value.trim():'',
         browser_pages:pages.value.split('\n').map(x=>x.trim()).filter(Boolean),remember_access:remember.checked,recall_answers:recall.checked,adaptive:adaptive.checked,execution_profile:profile.value,
         implementation_command:suite.value,implementation_files:files.value.split(/\r?\n/).map(s=>s.trim()).filter(Boolean)});
@@ -585,7 +721,7 @@ async function openOperator(sendAfter=false){
   next.disabled=true;
   const setup=[heading(m.project.name),operatorLabel('What this project contains',classification),
     operatorLabel('What agents may do',profile),scope,
-    policy,openWebLabel,lookLabel,measureLabel,autoLabel,rememberLabel,recallLabel,observations,add(node('div','operator-provider-head'),node('h3','','Your subscriptions'),summary),providersPanel,advanced,next];
+    policy,fullLabel,openWebLabel,lookLabel,measureLabel,autoLabel,rememberLabel,recallLabel,observations,add(node('div','operator-provider-head'),node('h3','','Your subscriptions'),summary),providersPanel,advanced,next];
   clear(host,...setup);
   const panels=Object.keys(names).map(provider=>{
     const row=add(node('div','auto-provider'),node('strong','',names[provider]),node('small','muted','Checking…'));
@@ -630,6 +766,10 @@ function verificationPlan(plan){
     add(node('details'),node('summary','',packages.length+(packages.length===1?' declared package':' declared packages')),
       node('pre','change-diff',packages.join('\n')||'No installation needed')));
 }
+// What full autonomy means, in the words the owner approves.
+const fullTerms=review=>['Full autonomy: agents and helpers find, install and use plugins and packages without asking you.'+(review.execution_profile==='implementation'?' They also save file changes. You can undo those.':''),
+  'Every download is checked first against the list of known malware, for suspicious code and with Windows Defender. Only what looks malicious is blocked.',
+  'Plugins are saved in the project folder but run with your own Windows rights. They could read, change, delete or send any of your files, and undo does not cover that. The check cannot stop an agent that makes a mistake or is tricked.'];
 function showOperatorReview(project,review,back,pending){
   const host=$('operator-content');clear(host);$('operator-title').textContent='Check and approve';
   const missing=review.missing||[],catalog=add(node('details','technical-details'),node('summary','','All models and details'));
@@ -637,7 +777,7 @@ function showOperatorReview(project,review,back,pending){
   host.append(heading(review.routes.length+' models from '+listNames(providers),review.adaptive?'The best one is picked for each step.':'Your saved model choice is used.'),
     node('p','',profileNames[review.execution_profile]+'. Included allowance only.'),
     node('p','small muted',review.execution_profile==='implementation'?
-      'Agents may prepare changes in '+review.implementation_files.join(', ')+' ('+review.file_count+' files) and test them offline with '+(review.implementation_command.join(' ')||'automatic checks')+'. You approve every change.':'Agents cannot change files or run commands.'),
+      'Agents may prepare changes in '+review.implementation_files.join(', ')+' ('+review.file_count+' files) and test them offline with '+(review.implementation_command.join(' ')||'automatic checks')+'.'+(review.auto?'':' You approve every change.'):'Agents cannot change files or run commands.'),
     node('p','small muted',review.continuous_workflow?'Agents work until the goal is reached. When one subscription runs out they switch or wait. '+(review.until_revoked?'Valid until you turn agents off.':'Valid for up to seven days.')+' Closing the window stops them.':
       'Up to '+review.limits.project_runs+' model calls '+(review.unlimited_project?'for each goal':'in this project')+(review.until_revoked?', until you turn agents off.':', for up to 60 minutes.')),
     node('p','small muted',missing.length?'Some of these models are new here. Look at the list before you approve.':'You approved these models before.'),catalog);
@@ -664,11 +804,12 @@ function showOperatorReview(project,review,back,pending){
     node('p','small muted','Up to '+review.limits.concurrency+' agents at once, '+review.limits.task_runs+' attempts per step, '+review.limits.timeout_seconds+' seconds per call'),
     node('p','small muted',review.terms));
   const [attested,label]=operatorCheck('I approve this, and extra paid usage is turned off for these models.');
-  host.append(node('p','small muted','For a goal in the chat, agents plan and revise without asking you. File changes always ask.'));
+  host.append(node('p','small muted','For a goal in the chat, agents plan and revise without asking you.'+(review.auto?'':' File changes always ask.')));
   if(missing.length)host.append(label);
   if(review.project_files)host.append(node('p','small','Agents may search and open any text file in this project, and send what they read to these models. Hidden files and files that look like they hold a password are left out.'));
   if(review.experiments)host.append(node('p','small','Agents may run Python experiments on the project’s data for up to 2 hours each, in a sealed copy without internet. What they print goes to these models.'+(review.auto?'':' Results reach the project only when you approve them.')));
-  if(review.auto)host.append(node('p','small','Auto mode is on. The orchestrator decides which tested file changes are saved and which public packages may be downloaded for the sandbox. You can undo saved changes. Sending a form still asks you.'));
+  if(review.full)for(const text of fullTerms(review))host.append(node('p','small',text));
+  if(review.auto&&!review.full)host.append(node('p','small','Auto mode is on. The orchestrator decides which tested file changes are saved and which public packages may be downloaded for the sandbox. You can undo saved changes. Sending a form still asks you.'));
   if(review.open_web)host.append(node('p','small','Agents may search the web and read any public page. Search words go to the providers and the sites. No sign-in, forms or downloads.'));
   for(const page of review.browser_pages||[])host.append(node('p','small','Agents may open '+page));
   if(review.browser_interaction)host.append(node('p','small','Agents may click, type and take screenshots on these addresses and the pages below them. Screenshots may go to Claude and Codex. No sign-in. Sending a form asks you each time.'));
@@ -705,6 +846,7 @@ async function openStart(){
   write.checked=saved?m.execution_profile==='implementation':true;
   const [auto,autoLabel]=operatorCheck('Auto mode: the orchestrator decides about file changes and downloads, so nobody waits for you');auto.checked=saved?.auto!==false;
   const pages=node('textarea');pages.rows=2;pages.value=(saved?.browser_pages||[]).join('\n');pages.placeholder='https://docs.example.org/guide/';
+  const [full,fullLabel]=operatorCheck('Full autonomy: agents install and use plugins and packages themselves, and save changes without asking');full.checked=!!saved?.full;
   const [web,webLabel]=operatorCheck('Let agents search and read the web on their own');web.checked=saved?!!saved.open_web||!saved.browser_pages?.length:true;
   const [look,lookLabel]=operatorCheck('Let agents look through this project’s files on their own');look.checked=saved?saved.project_files!==false:true;
   const [measure,measureLabel]=operatorCheck('Let agents run longer experiments in a sealed copy');measure.checked=saved?saved.experiments!==false:true;
@@ -715,7 +857,7 @@ async function openStart(){
   const summary=node('div','start-summary'),begin=button('Approve and start',approve,'primary');begin.disabled=true;
   const more=button('More settings',()=>{generation++;openOperator(true)},'quiet');
   clear(host,node('blockquote','start-goal',pending.text.length>400?pending.text.slice(0,400)+'…':pending.text),
-    summary,add(node('details','technical-details'),node('summary','','Change what agents may do'),webLabel,lookLabel,writeLabel,autoLabel,measureLabel,
+    fullLabel,summary,add(node('details','technical-details'),node('summary','','Change what agents may do'),webLabel,lookLabel,writeLabel,autoLabel,measureLabel,
       operatorLabel('What this project contains',share),
       operatorLabel('Websites agents may also click through and take screenshots of (optional, up to 3 addresses)',pages),
       node('p','small muted','Agents can read, click, type and take screenshots on these addresses and the pages below them. Sending a form still asks you.'),
@@ -733,7 +875,7 @@ async function openStart(){
   }
   let found=[];
   async function prepare(){
-    const mine=++generation;begin.disabled=true;review=null;appLabel.hidden=measureLabel.hidden=autoLabel.hidden=!write.checked;$('operator-error').textContent='';
+    const mine=++generation;begin.disabled=true;review=null;if(full.checked)write.checked=true;webLabel.hidden=lookLabel.hidden=writeLabel.hidden=recallLabel.hidden=full.checked;appLabel.hidden=!write.checked;measureLabel.hidden=autoLabel.hidden=!write.checked||full.checked;$('operator-error').textContent='';
     if(!routes){found=await discover();if(mine!==generation||!alive())return}
     if(!routes.length){
       clear(summary,node('p','','No signed-in subscription is available right now.'),
@@ -744,7 +886,7 @@ async function openStart(){
     const addresses=pages.value.split('\n').map(x=>x.trim()).filter(Boolean);
     const ask=profile=>command({op:'operator_prepare',project,sensitivity:share.value,budget:'unlimited',continuous_workflow:true,routes,
       until_revoked:remember.checked,remember_access:remember.checked,recall_answers:recall.checked,adaptive:true,
-      open_web:web.checked,project_files:look.checked,experiments:measure.checked,auto:auto.checked,desktop_status:!!saved?.desktop_status,browser_pages:addresses,browser_interaction:addresses.length>0,
+      full:full.checked,open_web:web.checked,project_files:look.checked,experiments:measure.checked,auto:auto.checked,desktop_status:!!saved?.desktop_status,browser_pages:addresses,browser_interaction:addresses.length>0,
       desktop_app:profile==='implementation'?app.value.trim():'',execution_profile:profile,
       implementation_files:profile==='implementation'?(m.implementation_files?.length?m.implementation_files:['.']):[],
       implementation_command:profile==='implementation'?(m.implementation_command||[]).map(a=>/^[\w./=-]+$/.test(a)?a:JSON.stringify(a)).join(' '):''});
@@ -763,7 +905,8 @@ async function openStart(){
     clear(summary,node('strong','','What you are approving'),add(node('ul','info-list'),
       node('li','',share.value==='public'?'This project is public material.':'The project is shared only with these subscriptions.'),
       node('li','','Models: '+pool+'. Included allowance only.'),
-      node('li','',review.execution_profile==='implementation'?review.auto?'Auto mode: agents test file changes in a sandbox, and the orchestrator decides what is saved. It also decides which public packages may be downloaded for the sandbox. You can undo saved changes.':'Prepare file changes and test them in a sandbox. You approve each change before it is saved.':review.project_files?'Agents cannot change files.':'Agents may read files you attach. They cannot change files.'),
+      ...(review.full?fullTerms(review).map(text=>node('li','',text)):[]),
+      review.full?null:node('li','',review.execution_profile==='implementation'?review.auto?'Auto mode: agents test file changes in a sandbox, and the orchestrator decides what is saved. It also decides which public packages may be downloaded for the sandbox. You can undo saved changes.':'Prepare file changes and test them in a sandbox. You approve each change before it is saved.':review.project_files?'Agents cannot change files.':'Agents may read files you attach. They cannot change files.'),
       review.project_files?node('li','','Search and open any text file in the project. Hidden files and files that look like they hold a password are left out.'):null,
       review.experiments?node('li','','Run Python experiments on the project’s data for up to 2 hours each, in a sealed copy without internet. What they print goes to the models.'+(review.auto?'':' Results reach the project only when you approve them.')):null,
       review.open_web?node('li','','Search the web and read any public page. Agents choose the sources. They cannot sign in, send forms or download files this way.'):null,
@@ -786,7 +929,7 @@ async function openStart(){
       if(pending.text.trim()&&pending.text===$('message').value)$('composer').requestSubmit();
     }catch(error){operatorError(error);review=null;begin.textContent='Approve and start';if(alive())begin.disabled=true;await prepare().catch(operatorError)}
   }
-  for(const field of [share,web,write,auto,pages,app,remember,recall])field.onchange=()=>safe(prepare);
+  for(const field of [full,share,web,write,auto,pages,app,remember,recall])field.onchange=()=>safe(prepare);
   await prepare();
 }
 const interruptedGoal=()=>projectData?.conversation?.runs?.find(r=>r.goal&&r.id===rid&&operations?.continuable);
@@ -802,21 +945,18 @@ $('operator-button').onclick=openOperator;
 $('operator-lock').onclick=()=>safe(async()=>{await command({op:'operator_lock',project:pid});await poll(true);message('Agents are off. Work in progress was told to stop.')});
 $('composer').onsubmit=e=>{e.preventDefault();safe(async()=>{
   const text=$('message').value.trim();if(!text||!pid||sending)return;
-  if(!operations?.access.routes&&(!operations?.operator?.remembered||operations.operator.outdated)){if(operations?.operator?.enabled)await openStart();return}
-  sending=true;const project=pid,selected=attachments.slice(),artifactRun=rid,original=cid;renderChat();try{
-    if(!operations?.access.routes){
-      try{await command({op:'operator_restore',project})}
-      catch(error){if(sameScope(project,original))await openStart();return}
-      if(!sameScope(project,original))return;
-    }
-    const mode=$('goal-mode').value,active=currentGoal();
+  sending=true;const project=pid,selected=attachments.slice(),artifactRun=rid,original=cid,brief=original?undefined:briefOn();renderChat();try{
+    if(!await agentsReady(project,original))return;
+    $('compose-more').open=false;
+    const mode=$('goal-mode').value,active=currentGoal(),discuss=!active&&(roomMode()||mode==='discuss');
     const simple=mode==='chat'||(mode==='auto'&&/^(hi|hello|thanks|what is|what are|who is|how do i|why is)\b/i.test(text)&&text.length<180);
-    const op=active?'steer':simple?'chat':'goal';
+    const op=active?'steer':discuss?'room':simple?'chat':'goal';
     if(active&&selected.length)throw Error('Send text guidance without attachments.');
-    if(op!=='goal'&&text.length>2000)throw Error('Keep '+(op==='steer'?'guidance':'questions')+' under 2,000 characters.');
+    if(!['goal','room'].includes(op)&&text.length>2000)throw Error('Keep '+(op==='steer'?'guidance':'questions')+' under 2,000 characters.');
+    const reply=replyTo?.scope===project+'/'+original?replyTo.id:null;
     const conversation=await ensureConversation(project,original);
-    const result=await command({op,mode,run:active?.id,project,conversation,message:text,attachments:selected,artifact_run:artifactRun||undefined});
-    if(sameScope(project,conversation)){$('message').value='';attachments=[];setRun(result.run)}
+    const result=await command({op,mode,run:active?.id,project,conversation,message:text,reply_to:op==='room'&&reply||undefined,start:op==='room'&&!roomMode()||undefined,brief,attachments:selected,artifact_run:artifactRun||undefined});
+    if(sameScope(project,conversation)){$('message').value='';attachments=[];replyTo=null;pickedMessage=null;pickedMode='';pickedBrief=null;if(mode==='discuss')$('goal-mode').value='auto';setRun(result.run)}
   }finally{sending=false;await poll(true);renderChat()}
 })};
 $('message').onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();if(!$('send').disabled)$('composer').requestSubmit();}};
@@ -895,6 +1035,7 @@ function taskNodes(){
     if(event.event==='quota_resumed'){entry.status='selected'}
     // These two judge text beside another step. Their call is all they do.
     if(id==='decision'||id==='change-reader'){entry.role=id==='decision'?'orchestrator':'reader';if(event.event==='transport'&&d.transport==='returned')entry.status='completed'}
+    if(id.startsWith('room-')){entry.role='participant';if(event.event==='transport'&&d.transport==='returned')entry.status='completed'}
     if(id==='planning')entry.role='planner';if(id==='verification')entry.role='reviewer';if(id==='coordinator')entry.role='coordinator';
   }
   for(const item of Array.isArray(operations?.stage?.tasks)?operations.stage.tasks:[]){
@@ -1373,9 +1514,34 @@ function renderSettings(){
   const grant=operations?.operator?.profile,on=operations?.access.routes;
   const change=button(on?'Change':'Turn on agents',openOperator);change.disabled=!operations?.operator?.enabled;
   const off=button('Turn off',()=>$('operator-lock').onclick(),'danger');
-  const allowed=grant?[profileNames[m.execution_profile||'research'],grant.open_web?'Search and read the web':null,grant.project_files?'Look through the project’s files':null,grant.experiments&&m.execution_profile==='implementation'?'Run experiments in a sealed copy':null,autoOn()?'Auto mode: the orchestrator decides about file changes and downloads':null,grant.browser_pages?.length?'Open '+grant.browser_pages.join(', '):null,grant.desktop_app?'Run '+grant.desktop_app+' in a separate copy':null,grant.recall_answers?'Reuse earlier answers from this project':null].filter(Boolean):[];
+  const allowed=grant?[profileNames[m.execution_profile||'research'],grant.open_web?'Search and read the web':null,grant.project_files?'Look through the project’s files':null,grant.experiments&&m.execution_profile==='implementation'?'Run experiments in a sealed copy':null,fullOn()?'Full autonomy: agents install and use plugins and packages themselves':null,autoOn()?'Auto mode: the orchestrator decides about file changes'+(fullOn()?'':' and downloads'):null,grant.browser_pages?.length?'Open '+grant.browser_pages.join(', '):null,grant.desktop_app?'Run '+grant.desktop_app+' in a separate copy':null,grant.recall_answers?'Reuse earlier answers from this project':null].filter(Boolean):[];
   clear(host,add(node('div','card setting'),add(node('div'),node('h2','',m.project.name),node('p','',m.objectives.problem_definition),about),edit),
     add(node('div','card setting'),add(node('div'),node('h2','','What agents may do'),node('p','muted',operations?accessNote(operations):''),(on||operations?.operator?.remembered)&&allowed.length?add(node('ul','info-list'),...allowed.map(x=>node('li','',x))):null,
-      operations?.operator?.reason?node('p','small muted',operations.operator.reason):null),add(node('div','toolbar'),change,$('operator-lock').hidden?null:off)));
+      operations?.operator?.reason?node('p','small muted',operations.operator.reason):null),add(node('div','toolbar'),change,$('operator-lock').hidden?null:off)),pluginCard());
+}
+function pluginCard(){
+  const rows=(projectData.plugins||[]).map(p=>add(node('li'),add(node('div','grow'),node('strong','',p.name),node('span','muted small',(p.by==='agents'?'Added by agents'+(p.source?' from '+p.source:'')+'. ':'')+p.tools.length+(p.tools.length===1?' tool: ':' tools: ')+p.tools.join(', '))),
+    button('Remove',()=>confirmAction('Remove '+p.name+'?',node('p','','Agents can no longer use it. You can connect it again.'),'Remove',async()=>{await command({op:'plugin_remove',project:pid,name:p.name});await poll(true)}),'quiet')));
+  return add(node('div','card setting'),add(node('div','grow'),node('h2','','Plugins'),node('p','muted',fullOn()?'Tools that agents may use, connected through MCP. Agents can add more themselves.':'Tools that helpers in discussions may use, connected through MCP.'),rows.length?add(node('ul','plugin-list'),...rows):null),button('Add plugin',openPlugin));
+}
+function openPlugin(){
+  const project=pid,host=$('plugin-content');$('plugin-error').textContent='';
+  const attempt=async(control,label,fn)=>{const text=control.textContent;control.disabled=true;control.textContent=label;$('plugin-error').textContent='';try{await fn()}catch(error){$('plugin-error').textContent=error.message}finally{control.disabled=false;control.textContent=text}};
+  const name=node('input'),start=node('input');name.maxLength=40;start.maxLength=600;name.placeholder='Papers';start.placeholder='https://example.com/mcp or npx -y some-plugin';start.spellcheck=false;
+  const next=button('Look at its tools',()=>attempt(next,'Starting the plugin…',async()=>{
+    const seen=await command({op:'plugin_check',project,name:name.value,start:start.value});if($('plugin-dialog').open)choose(seen);
+  }),'primary');
+  const choose=seen=>{
+    const boxes=seen.tools.map(t=>{const box=node('input');box.type='checkbox';box.checked=t.reads;box.value=t.name;return [box,add(node('label','plugin-tool'),box,add(node('span','grow'),node('strong','',t.name),t.reads?null:node('span','muted small','May change things'),node('span','muted small',t.does.slice(0,220))))]});
+    const save=button('Add plugin',()=>attempt(save,'Adding…',async()=>{
+      await command({op:'plugin_add',project,token:seen.token,tools:boxes.filter(([b])=>b.checked).map(([b])=>b.value),approved:true});$('plugin-dialog').close();if(pid===project){await poll(true);message(seen.name+' is connected.')}
+    }),'primary');
+    clear(host,node('p','','Which tools may helpers in this project use without asking you each time?'),add(node('div','plugin-tools'),...boxes.map(([,label])=>label)),
+      node('p','small muted','The descriptions come from the plugin. A tool that is not marked as reading only may change or send something.'),add(node('div','toolbar'),save));
+  };
+  clear(host,add(node('label','','Name'),name),add(node('label','','Address or start command'),start),
+    node('p','small muted','npx and uvx plugins are checked for malware and installed in the project folder first, which can take a few minutes. A plugin runs with your own rights, so add only plugins you trust. Plugins that need a key or a sign-in do not work yet.'),add(node('div','toolbar'),next));
+  start.onkeydown=event=>{if(event.key==='Enter'){event.preventDefault();next.click()}};
+  $('plugin-dialog').showModal();name.focus();
 }
 $('emergency').onclick=()=>confirmAction('Stop all agents?',node('p','','This ends the current goal in every project.'),'Stop all agents',async()=>{await command({op:'emergency'});await poll(true);message('All agents were told to stop.')});

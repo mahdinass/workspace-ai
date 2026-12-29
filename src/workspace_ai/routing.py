@@ -18,7 +18,7 @@ STRATEGIC = re.compile(
 def suggested_capacity(model):
     """Editable suggestions for new authorizations, never a source of permissions."""
     words = set(re.split(r"[^a-z0-9]+", model.lower()))
-    if words & {"haiku", "mini", "nano", "flash", "lite"}:
+    if words & {"haiku", "mini", "nano", "flash", "lite", "luna"}:
         return 1
     if words & {"opus", "astra", "neon", "pro"}:
         return 3

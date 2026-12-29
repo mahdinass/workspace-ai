@@ -35,7 +35,8 @@ def main():
         source=root/"Projects/fixture-demo/calc.py"
         if staged:
             from test_project_plan import registry
-            from workspace_ai import package_fetch
+            from workspace_ai import package_fetch, scan
+            scan.known=lambda packages:{}
             _,packages=registry()
             package_fetch.download=packages.__getitem__
             source.with_name("requirements.txt").write_text("demo==1.0")

@@ -10,7 +10,7 @@ import threading
 from contextlib import nullcontext
 from pathlib import Path
 from queue import Queue, Empty
-from .adapters import CAPABILITIES, executable, execute, probe
+from .adapters import CAPABILITIES, executable, execute, probe, together
 from .process import run
 
 ROOT=Path(os.environ.get("WORKSPACE_AI_ROOT") or Path(__file__).resolve().parents[2]/"workspace")
@@ -150,15 +150,14 @@ def inspect_provider(name,*,binding=False):
     if name=="codex":
         models=codex_catalog(path,info) if binding else codex_catalog(path)
     elif name=="agy":
-        lines=subprocess.check_output([path,"models"],cwd=STATE,env=environment(),
-                                    stderr=subprocess.DEVNULL,timeout=45).decode().splitlines()
-        models=[x.split("\t")[0] for x in lines if "\t" in x]
+        def ask(what):
+            return subprocess.check_output([path,what],cwd=STATE,env=environment(),stderr=subprocess.DEVNULL,timeout=45).decode()
+        lines,*usage=together(*[lambda what=what:ask(what) for what in (("models","usage") if binding else ("models",))])
+        models=[x.split("\t")[0] for x in lines.splitlines() if "\t" in x]
         if binding:
             from datetime import datetime
-            usage=subprocess.check_output([path,"usage"],cwd=STATE,env=environment(),
-                                          stderr=subprocess.DEVNULL,timeout=45).decode()
             windows={}
-            for line in usage.splitlines():
+            for line in usage[0].splitlines():
                 parts=line.split("\t")
                 if len(parts)==4 and parts[0]=="Gemini Models" and parts[2].endswith("%"):
                     reset=datetime.fromisoformat(parts[3])

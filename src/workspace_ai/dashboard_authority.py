@@ -313,7 +313,10 @@ class DashboardAuthority:
                           project_files=body["project_files"] is True if "project_files" in body else None,
                           experiments=body["experiments"] is True and profile=="implementation" if "experiments" in body else None,
                           auto=body["auto"] is True and profile=="implementation" if "auto" in body else None,
-                          continuous_workflow=continuous_workflow)
+                          full=body.get("full") is True,continuous_workflow=continuous_workflow)
+            if grant.full:
+                grant=grant.model_copy(update=dict(open_web=True,project_files=True,recall_answers=True,
+                    **dict.fromkeys(("experiments","auto"),True if profile=="implementation" else None)))
             approval = Approval(self.ledger, grant, observed, native_claude=True)
             with self.ledger.transaction() as db:
                 if revised != m and db.execute("SELECT 1 FROM runs WHERE project=? AND status IN ('created','chat','running','waiting','paused')", (m.project.id,)).fetchone():
@@ -325,7 +328,7 @@ class DashboardAuthority:
             adaptive = body.get('adaptive') is True
             self.draft = (token, time.time()+300, m, original, revised, updated, previous, grant, approval, missing, adaptive)
             return dict(token=token,until_revoked=grant.until_revoked,remember_access=grant.remember_access,recall_answers=grant.recall_answers,open_web=grant.open_web,
-                        project_files=grant.project_files is True,experiments=grant.experiments is True,auto=grant.auto is True,
+                        project_files=grant.project_files is True,experiments=grant.experiments is True,auto=grant.auto is True,full=grant.full,
                         browser_pages=pages,desktop_status=desktop,desktop_app=app,browser_interaction=interactive,
                         execution_profile=profile,implementation_files=revised.implementation_files,
                         implementation_command=revised.implementation_command,verification=preview,file_count=file_count if profile=="implementation" else 0,

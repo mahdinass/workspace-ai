@@ -37,3 +37,32 @@ def test_timeout_cancel(tmp_path):
     threading.Timer(.2, event.set).start()
     with pytest.raises(InterruptedError):
         run(cmd, b"", tmp_path, 5, event)
+
+
+def test_status_commands_run_side_by_side_and_none_is_skipped(monkeypatch):
+    import threading
+    from types import SimpleNamespace
+    import pytest
+    from workspace_ai import adapters, providers
+    both=threading.Barrier(2,timeout=10)            # Breaks if one command waits for the other.
+    asked=[]
+    def run(args,**kw):
+        asked.append(args[1:])
+        both.wait()
+        return SimpleNamespace(returncode=0,stdout=b"1.2" if args[1]=="--version" else b"someone@example.com")
+    monkeypatch.setattr(adapters.subprocess,"run",run)
+    info=adapters.probe("cli","agy",binding=True)
+    assert info["version"]=="1.2" and info["signed_in"] and info["account"] and sorted(asked)==[["--version"],["login","--status"]]
+    monkeypatch.setattr(providers,"absolute",lambda name:"cli")
+    monkeypatch.setattr(providers,"probe",lambda *a,**k:dict(signed_in=True,account="a",version="1.2"))
+    def output(args,**kw):
+        both.wait()
+        if args[1]=="usage":
+            raise providers.subprocess.TimeoutExpired("cli",45)
+        return b"gemini-helium-low\tx\n"
+    monkeypatch.setattr(providers.subprocess,"check_output",output)
+    with pytest.raises(providers.subprocess.TimeoutExpired):     # A missing usage reading still stops the call.
+        providers.inspect_provider("agy",binding=True)
+    monkeypatch.setattr(providers,"probe",lambda *a,**k:dict(signed_in=False))
+    monkeypatch.setattr(providers.subprocess,"check_output",lambda *a,**k:pytest.fail("asked while signed out"))
+    assert providers.inspect_provider("agy",binding=True)["models"]==[]
