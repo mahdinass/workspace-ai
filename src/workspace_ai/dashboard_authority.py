@@ -7,7 +7,7 @@ import uuid
 from .adapters import eligible
 from .approvals import Approval, TERMS, append, digest, durable_scope, binding, check_quota, latest, observation, setup
 from .authority import Grant
-from .config import Limits, Manifest, checked_path
+from .config import Limits, Manifest, checked_path, patiently
 from .control import Candidate, LockedPolicy, OperatorPolicy
 from .providers import inspect_provider
 from .routing import LEVELS as EFFORTS, fixed_effort, suggested_capacity
@@ -384,7 +384,7 @@ class DashboardAuthority:
                 temp = checked_path(path.parent, 'PROJECT.yaml.'+uuid.uuid4().hex+'.tmp')
                 with temp.open('xb') as stream:
                     stream.write(updated)
-                temp.replace(path)
+                patiently(lambda: temp.replace(path))
                 with self.ledger.transaction() as db:
                     from .strategy import reset_plan
                     reset_plan(db,grant.project)

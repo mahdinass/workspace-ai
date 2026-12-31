@@ -30,7 +30,7 @@ const shots=path.join(__dirname,'../artifacts/v0.2/interaction');
   await dialog.getByText(/Run app\.py in a disposable copy/).waitFor();
   await dialog.screenshot({path:path.join(shots,'review.png')});
   const unlock=dialog.getByRole('button',{name:'Approve and start'});
-  await unlock.click();await dialog.waitFor({state:'hidden'});
+  await unlock.click();await dialog.waitFor({state:'hidden'}).catch(async error=>{console.error('The window stayed open: '+(await dialog.innerText()).slice(-900));throw error});
   const chat=page.locator('#chat-content');
   await chat.getByText('Review form submission').waitFor();
   await chat.getByText('q = Hello',{exact:true}).waitFor();

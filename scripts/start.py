@@ -17,7 +17,7 @@ def serve(app,key,port):
     if "--no-browser" not in sys.argv:
         threading.Timer(1.5,webbrowser.open,(f"http://127.0.0.1:{port}/",)).start()
     try:
-        uvicorn.run(app,host="127.0.0.1",port=port,access_log=False,proxy_headers=False,log_level="warning")
+        uvicorn.run(app,host="127.0.0.1",port=port,access_log=False,proxy_headers=False,log_level="warning",timeout_keep_alive=3600)
     finally:
         app.state.operator.lock()
 

@@ -92,6 +92,25 @@ def fetch(tmp_path,monkeypatch,blobs,names):
     return package_fetch.fetch(dict(python=names,node=[]),folder,STOP,remarks=remarks),remarks
 
 
+def test_a_finished_download_is_used_again_and_still_checked(tmp_path,monkeypatch):
+    blobs=pypi("tides",wheel("tides",{"tides.py":"HIGH=7\n"}))
+    asked,scans=[],[]
+    inspect=scan.inspect
+    monkeypatch.setattr(scan,"inspect",lambda *a:scans.append(1) or inspect(*a))
+    def get(n):
+        folder=tmp_path/f"round{n}"
+        folder.mkdir()
+        monkeypatch.setattr(package_fetch,"download",lambda url:asked.append(url) or blobs[url])
+        package_fetch.fetch(dict(python=["tides"],node=[]),folder,STOP)
+        return (folder/"tides-1.0-py3-none-any.whl").read_bytes()
+    first=get(1)
+    assert get(2)==first and sum(u.endswith(".whl") for u in asked)==1 and len(scans)==2
+    # A changed copy is never used.
+    kept,=package_fetch.HOME.iterdir()
+    kept.write_bytes(b"changed")
+    assert get(3)==first and sum(u.endswith(".whl") for u in asked)==2 and kept.read_bytes()==first
+
+
 def test_ordinary_packages_pass_and_malware_is_stopped(tmp_path,monkeypatch):
     good=pypi("tide-demo",wheel("tide-demo",{"tide_demo.py":PLUGIN}))
     assert fetch(tmp_path/"." ,monkeypatch,good,["tide-demo"])==(["tide-demo==1.0"],[])

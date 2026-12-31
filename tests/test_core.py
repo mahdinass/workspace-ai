@@ -40,3 +40,17 @@ def test_crash_and_backup(tmp_path):
     assert not Ledger(path).pending()
     with pytest.raises(ValueError):
         recovered.finish("op", "completed", "ref")
+
+
+def test_a_file_that_is_read_right_now_is_replaced_a_moment_later(tmp_path):
+    import threading
+    from workspace_ai.config import patiently
+    path,new=tmp_path/"a",tmp_path/"b"
+    path.write_text("old")
+    new.write_text("new")
+    held=path.open()
+    with pytest.raises(PermissionError):
+        patiently(lambda:new.replace(path),.1)
+    threading.Timer(.2,held.close).start()
+    patiently(lambda:new.replace(path))
+    assert path.read_text()=="new"

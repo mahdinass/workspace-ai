@@ -18,6 +18,8 @@ HERE=Path(__file__).resolve().parent
 sys.path[:0]=[str(HERE.parent/'src'),str(HERE.parent/'tests')]
 from workspace_ai import browser_preview, claude_metadata as metadata, console, intelligence, providers
 from workspace_ai.control import Controller
+from workspace_ai.control import Runtime
+Runtime.own_tools=False      # The scripted agents send requests, as on a computer without the sandbox.
 from test_workspace import FixturePolicy, prepare
 from test_claude_metadata import frames, limits
 
@@ -79,8 +81,8 @@ def main():
         def transport(self,args,data,event):
             assert self.authorize(self.req,self.session) and not self.cancel.is_set()
             prompt=json.loads(data)
-            if self.image:
-                images.append((self.req.task,self.image[:4]))
+            if self.images:
+                images.append((self.req.task,self.images[0][1][:4]))
 
             def emit(raw):
                 value=json.loads(raw)['result']['response']
@@ -105,7 +107,7 @@ def main():
         app=console.application(key,ctl,operator_reader=status,provider_reader=lambda name:
             intelligence.claude_report(status(name)) if name=='claude' else intelligence.blank(name))
         app.state.offline_fixture=True
-        server=uvicorn.Server(uvicorn.Config(app,host='127.0.0.1',port=console.PORT,log_level='error',access_log=False))
+        server=uvicorn.Server(uvicorn.Config(app,host='127.0.0.1',port=console.PORT,log_level='error',access_log=False,timeout_keep_alive=3600))
         with socket.socket() as listener:
             listener.bind(('127.0.0.1',console.PORT))
             listener.listen()

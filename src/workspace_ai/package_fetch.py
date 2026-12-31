@@ -16,6 +16,7 @@ import sys
 import time
 
 from . import scan
+from .providers import STATE
 
 
 def download(url):
@@ -41,6 +42,36 @@ def once(url):
             if len(data)>256*1024**2:
                 raise ValueError("Package too large")
         return bytes(data)
+
+
+HOME=STATE/"downloads"
+KEEP=30         # Days without use
+
+
+def stored(url,digest,read):
+    """A file that was downloaded before, found by the checksum its registry publishes and hashed again on every use."""
+    path=HOME/digest
+    try:
+        data=path.read_bytes()
+        if hashlib.sha256(data).hexdigest()==digest:
+            path.touch()
+            return data
+    except OSError:
+        pass
+    data=read(url)
+    if hashlib.sha256(data).hexdigest()!=digest:
+        raise ValueError("Wheel digest mismatch")
+    try:
+        HOME.mkdir(parents=True,exist_ok=True)
+        for old in HOME.iterdir():
+            if old.stat().st_mtime<time.time()-KEEP*86400:
+                old.unlink(missing_ok=True)
+        with tempfile.NamedTemporaryFile(dir=HOME,delete=False) as part:
+            part.write(data)
+        Path(part.name).replace(path)
+    except OSError:         # Two goals can store the same file at once, and a full disk only costs the reuse.
+        pass
+    return data
 
 
 class Conflict(ValueError):
@@ -132,9 +163,10 @@ def fetch(plan,folder,stop,place=None,remarks=None):
     scan.refuse_known([("PyPI",name,str(v[0])) for name,v in wheels.items()]+[("npm",r["name"],r["version"]) for r in plan["node"]])
     items=[]
     for name,(version,filename,row,_) in wheels.items():
-        data=read(row["url"])
-        if hashlib.sha256(data).hexdigest()!=row["digests"]["sha256"]:
+        digest=row["digests"]["sha256"]
+        if not re.fullmatch(r"[0-9a-f]{64}",digest):
             raise ValueError("Wheel digest mismatch")
+        data=stored(row["url"],digest,read)
         with (folder/filename).open("xb") as f:
             f.write(data)
         items.append(dict(ecosystem="PyPI",name=name,version=str(version),path=folder/filename,

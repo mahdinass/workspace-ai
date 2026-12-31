@@ -2,6 +2,7 @@
 from pathlib import Path, PureWindowsPath
 from typing import Annotated, Literal
 import re
+import time
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, PositiveInt, field_validator, model_validator
 
@@ -37,6 +38,18 @@ def relative(value: str) -> str:
                        for x in value.replace("\\", "/").split("/")):
         raise ValueError("Unsafe Windows path")
     return value
+
+
+def patiently(action, seconds=2):
+    """Windows refuses to replace a file while another thread reads it, and the other way round. That passes in moments."""
+    end = time.monotonic() + seconds
+    while True:
+        try:
+            return action()
+        except PermissionError:
+            if time.monotonic() > end:
+                raise
+            time.sleep(.02)
 
 
 def checked_path(root: Path, value: str) -> Path:
@@ -167,4 +180,4 @@ class Manifest(Strict):
     def load(cls, path: Path):
         if path.stat().st_size > 65536:
             raise ValueError("Manifest too large")
-        return cls.model_validate(yaml.safe_load(path.read_text(encoding="utf-8")))
+        return cls.model_validate(yaml.safe_load(patiently(lambda: path.read_text(encoding="utf-8"))))

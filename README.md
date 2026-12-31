@@ -2,7 +2,7 @@
 
 A local Windows dashboard where a team of AI agents plans, does, tests and reviews one goal for a project, or where ChatGPT, Claude and Gemini discuss an idea with you. It uses the Claude Code, Codex and Antigravity subscriptions you already have.
 
-You choose a project and type what you want. An orchestrator splits the work, sends each part to a suitable model, and an independent reviewer checks the result before you see it. Agents propose file changes and run code only in a sandbox. The host program, not the agents, decides what reaches your disk.
+You choose a project and type what you want. An orchestrator splits the work, sends each part to a suitable model, and an independent reviewer checks the result before you see it. In a goal, agents work in a private copy of the project and run code in a sandbox. The host program, not the agents, decides which changes reach your project.
 
 ![A finished goal with the decisions the orchestrator made and a map of the agents](docs/images/decisions.png)
 
@@ -12,10 +12,15 @@ You choose a project and type what you want. An orchestrator splits the work, se
 
 - **One prompt to a reviewed answer.** Planning, parallel work, revision and review run as a LangGraph workflow with SQLite checkpoints. A goal can continue after a crash, a dropped connection or a used-up allowance.
 - **Three providers, one team.** Each step goes to an approved model that fits its difficulty. Planning gets a strong model, reading gets a cheap one. The reviewer works independently of the author.
-- **Works on real project files.** Agents search and read the project through the host, edit in a draft, and run tests and Python experiments in a Windows AppContainer without network access.
+- **Works on real project files.** Agents search and read the project through the host. In a goal each worker edits a private copy with its own app's tools. The host takes only the differences, and runs tests and Python experiments in a Windows AppContainer without network access.
+- **Reads Word files, PDFs and pictures.** Text, tables and equations are read, and pages with figures are also shown as pictures. A model that cannot open a picture gets a written description from one that can.
 - **Auto mode.** For long changes a cheap reader model summarizes the difference and the orchestrator approves, sends back or declines. Every decision is shown with its reason, and saved changes can be undone.
 - **Discussion room.** Each chat is a goal or a discussion. In a discussion the three models answer each other by name and you can join in at any time. A model can start helpers that research on the web or think longer. Longer talks end with a short conclusion, and a plan from the talk can start as a goal.
 - **Full autonomy, if you want it.** Agents can find, install and use public MCP plugins and packages without asking. Every download is first checked against the [OSV](https://osv.dev) malware list, with the rules of [GuardDog](https://github.com/DataDog/guarddog), and with Windows Defender when it is available. It is off by default. Read [Security](docs/SECURITY.md) before you turn it on.
+- **Your connected apps, read only.** Agents can search and read in apps that you connected to ChatGPT or Claude, such as Notion or a paper search, whichever model is working. Every app is off until you switch it on for a project, or let agents switch on what they need. Tools marked as sending, changing or deleting are not offered.
+- **Cheap tool calls.** Agents see only the tools that fit the question and can search the rest. One short program can chain many calls in a sealed box and return only the result, an idea from Cloudflare's [Code Mode](https://blog.cloudflare.com/code-mode/), built here without their code or service.
+- **Your skills and instructions.** Skills installed for Claude Code or Codex are offered to all three models when they fit, and one text of personal instructions applies everywhere.
+- **Plugins with a key, and pages behind a sign-in.** Keys and sign-ins are stored encrypted with Windows and never shown to a model. Agents can read signed-in pages, but not click on them.
 - **Numbers from real runs.** A result file must match the output of an experiment that ran. A retyped version is refused.
 - **Visible work.** A live map shows who is doing what and how many tokens each agent used.
 
@@ -39,7 +44,7 @@ flowchart LR
     Reviewer -->|supported| You
 ```
 
-Models are called as one-shot processes through each provider's own command line tool. They get text and return text. Reading files, writing files, running code and downloading packages are done by the host after its own checks. See [Architecture](docs/ARCHITECTURE.md) and [Security](docs/SECURITY.md).
+Models are called as one-shot processes through each provider's own command line tool. Workers in a goal get that tool's file and command tools inside a disposable copy of the project. Everyone else gets text and returns text. Changing the real project, using apps and downloading packages are done by the host after its own checks. See [Architecture](docs/ARCHITECTURE.md) and [Security](docs/SECURITY.md).
 
 ## What is proven, and what is not
 
@@ -47,16 +52,20 @@ This is a working prototype that has been used by one person on one Windows 11 l
 
 | | Evidence |
 | --- | --- |
-| Automated tests | 601 offline tests. Models are scripted. The sandbox and browser tests use the real Windows AppContainer and Microsoft Edge. |
+| Automated tests | 698 offline tests. Models are scripted. The sandbox and browser tests use the real Windows AppContainer and Microsoft Edge. |
 | Research goal with real models | One reviewed comparison of three machine learning libraries from web sources, in 17 minutes. |
 | Coding goal with real models | One small Python benchmark on a public dataset: code, tests, experiments and report, ending in a reviewed answer. It took 112 minutes including waiting, 38 model calls and about 570,000 new tokens. The run also exposed several bugs, which were fixed along the way. |
 | Repair goal in auto mode | A follow-up that corrected one results file took 15 minutes, 12 calls and about 104,000 new tokens, without questions during the run. An earlier attempt was stopped because a bug in this program broke package installation. |
 | Second coding goal, without Claude | A similar small benchmark with Codex and Gemini in auto mode: 65 minutes, 45 calls, ending in a reviewed answer. 14 of the calls were wasted on refused replies and needless rounds. The causes found are fixed, but no real goal has run since. |
-| Discussions with real models | Three short ones. In the latest, a helper found and installed a public arXiv plugin by itself, two helpers searched papers with it, and the talk ended with a conclusion: four messages in about 10 minutes, with about 149,000 tokens reported (82,000 of them cached), not counting all of Gemini's use. |
-| Changed since then, tested offline only | Python plugins with common dependencies could not be installed, helpers' findings reached only the model that asked, and subscription checks before each call took longer. The automatic fact check at the end of a discussion has not run with real models either. |
+| Discussions with real models | Several short ones. In one, a helper found and installed a public arXiv plugin by itself, two helpers searched papers with it, and the talk ended with a conclusion: four messages in about 10 minutes, with about 149,000 tokens reported (82,000 of them cached), not counting all of Gemini's use. |
+| Goal with the workers' own tools | A small command line tool was extended in 8 calls and 13.5 minutes, none wasted, with two tested changes and an independent review. Only Codex was chosen as a worker. Claude and Gemini have used their own tools only in short trials. |
+| PDFs and figures | All three models read values that only a figure showed. In a made-up 18-page paper with five figures they found all four planted mistakes. |
+| Connected apps | A helper read a paper search and a documentation app through the host, and all three models used the result. |
+| Agents choosing an app | With permission, a helper switched on the paper search by itself and made four searches with one short program in a single step. |
+| Tested offline only | Plugins with a real key or sign-in, signed-in websites, Word files, the written description of a picture, and the automatic fact check at the end of a discussion. |
 | Not proven | Goals that use plugins, large codebases, days of continuous work, other computers, and answer quality compared with using one assistant directly. There is no benchmark for that yet. |
 
-Known weak points: token use per goal is high, and prompts resend much of the same context. Changes meant to reduce this have not yet shown a saving in a real goal.
+Known weak points: token use per goal is high, and prompts resend much of the same context.
 
 ## Try the demo
 
@@ -109,6 +118,10 @@ No test contacts a model provider. The tests that open Microsoft Edge are skippe
 | `src/workspace_ai/auto.py` | Decisions in auto mode |
 | `src/workspace_ai/rooms.py`, `links.py` | Discussions, helpers, conclusions and link checks |
 | `src/workspace_ai/plugins.py`, `plugin_install.py`, `scan.py` | MCP plugins and the check of every download |
+| `src/workspace_ai/apps.py`, `programs.py`, `skills.py` | Connected apps, sealed programs and installed skills |
+| `src/workspace_ai/vault.py`, `sites.py` | Stored keys and sign-ins, and pages that need JavaScript or a sign-in |
+| `src/workspace_ai/native.py` | A worker's own tools in a private copy of the project |
+| `src/workspace_ai/documents.py` | Word files, PDFs and pictures |
 | `src/workspace_ai/implementation.py`, `windows_box.py` | Drafts, checks, experiments and the sandbox |
 | `src/workspace_ai/project_view.py`, `project_recall.py` | What agents can see and remember |
 | `src/workspace_ai/providers.py`, `adapters.py`, `routing.py` | Provider tools and model choice |

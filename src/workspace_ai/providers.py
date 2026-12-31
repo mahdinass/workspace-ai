@@ -213,8 +213,27 @@ def sandbox_options():
             "-c","permissions.workonly.network.enabled=false"]
 
 
-def frame(provider,args,data,session,image=None,web=False):
-    """An image is an extra input to the same call. The caller supplies bytes or, for Codex, a file.
+SUFFIX={"image/png":".png","image/jpeg":".jpg","image/webp":".webp"}
+
+
+def claude_message(data,images):
+    return (json.dumps({"type":"user","message":{"role":"user","content":[
+        {"type":"text","text":data.decode()},
+        *({"type":"image","source":{"type":"base64","media_type":mime,"data":base64.b64encode(image).decode()}} for mime,image in images)]}})+"\n").encode()
+
+
+# Codex loads the apps of the owner's ChatGPT account, their installed plugins, a browser and helpers of its own into
+# every call. Agents reach apps only through the host (apps.py), which knows what the owner switched on.
+CLOSED=("apps","plugins","remote_plugin","browser_use","browser_use_external","computer_use","in_app_browser","image_generation","hooks",
+        "tool_suggest","skill_mcp_dependency_install","goals","workspace_dependencies","fast_mode","ultrafast_mode")
+
+
+def closed():
+    return [x for name in CLOSED for x in ("--disable",name)]+["-c","agents.enabled=false"]
+
+
+def frame(provider,args,data,session,images=(),web=False):
+    """Images are extra input to the same call: (type, bytes) for Claude, files in a private folder for the others.
 
     web adds the provider's own search and page reading. Files, commands and MCP stay unavailable."""
     args=list(args)
@@ -222,30 +241,33 @@ def frame(provider,args,data,session,image=None,web=False):
         raise ValueError("Invalid session")
     if provider=="agy":
         deny=[x+"(*)" for x in ("read_file","write_file","read_url","execute_url",
-              "download_url","command","unsandboxed","mcp") if not (web and x=="read_url")]
-        rules={"deny":deny,**({"allow":["read_url(*)"]} if web else {})}
+              "download_url","command","unsandboxed","mcp") if not (web and x=="read_url" or images and x=="read_file")]
+        # Gemini opens pictures with its file tool. The call then runs in a folder that holds only these pictures.
+        # Any file outside it would need a confirmation, which a call without a person never gets.
+        allow=(["read_url(*)"] if web else [])+[f"read_file({Path(images[0]).parent.as_posix()})"] if images else ["read_url(*)"] if web else []
+        rules={"deny":deny,**({"allow":allow} if allow else {})}
+        if images:
+            data+=("\n\nPictures belong to this message. Before you answer, open each of them with read_file, in this order:\n"+
+                   "\n".join(str(p) for p in images)+"\nOpen no other file.").encode()
         args=args[1:]+["--no-server","--sandbox","--mode","plan","--input-format","stream-json","--settings",json.dumps({"permissions":rules})]
         if session:
             args+=["--conversation",session]
         data=(json.dumps({"event":"user","message":{"role":"user","content":data.decode()}})+"\n").encode()
     elif provider=="codex":
         args[1:1]=sandbox_options()+["-c",'default_permissions="workonly"',"-c",'approval_policy="never"',
-                   "--disable","fast_mode","--disable","ultrafast_mode","--disable","shell_tool","-c",'web_search="'+("live" if web else "disabled")+'"',"--ignore-user-config","--ignore-rules","--skip-git-repo-check"]
-        if image:
+                   *closed(),"--disable","shell_tool","--disable","unified_exec","-c",'web_search="'+("live" if web else "disabled")+'"',"--ignore-user-config","--ignore-rules","--skip-git-repo-check"]
+        if images:
             # The variadic option must precede another flag, never the final prompt marker.
-            args[1:1]=["--image",str(image)]
+            args[1:1]=["--image",*map(str,images)]
         if session:
             args[-1:]=["resume",session,"-"]
     else:
         if web:
             args[args.index("--tools")+1]=CLAUDE_WEB
             args+=["--allowedTools",CLAUDE_WEB]
-        if image:
+        if images:
             args+=["--input-format","stream-json"]
-            data=(json.dumps({"type":"user","message":{"role":"user","content":[
-                {"type":"text","text":data.decode()},
-                {"type":"image","source":{"type":"base64","media_type":"image/png",
-                                          "data":base64.b64encode(image).decode()}}]}})+"\n").encode()
+            data=claude_message(data,images)
         args+=["--restricted","--safe-mode","--strict-mcp-config","--disable-slash-commands","--setting-sources","",
                "--settings",json.dumps({"disableAllHooks":True,"fastMode":False,"remoteControlAtStartup":False})]
         if session:
@@ -258,8 +280,9 @@ class Transport:
     def __init__(self,req,folder,authorize,cancel,timeout,session=None):
         self.req,self.folder,self.authorize=req,folder,authorize
         self.cancel,self.timeout,self.session=cancel,timeout,session
-        self.image=None
+        self.images=[]
         self.web=False
+        self.bench=None         # A private project copy. The app then works there with its own tools.
 
     def __call__(self,args,data,event):
         req=self.req
@@ -271,17 +294,19 @@ class Transport:
         path=absolute(req.provider)
         if not probe(path,req.provider)["signed_in"]:
             raise PermissionError("Authentication unavailable")
-        if self.image and req.provider not in ("claude","codex"):
-            raise PermissionError("No reviewed image input for this provider")
-        with tempfile.TemporaryDirectory(dir=STATE,prefix="view-") if self.image and req.provider=="codex" else nullcontext() as folder:
-            image=self.image
+        with tempfile.TemporaryDirectory(dir=STATE,prefix="view-") if self.images and req.provider!="claude" else nullcontext() as folder:
+            images=self.images
             if folder:
-                image=Path(folder)/"observation.png"
-                image.write_bytes(self.image)
-            argv,stdin=frame(req.provider,args,data,self.session,image,self.web)
+                images=[Path(folder)/f"picture-{i:02}{SUFFIX[mime]}" for i,(mime,_) in enumerate(self.images,1)]
+                for path_,(_,raw) in zip(images,self.images):
+                    path_.write_bytes(raw)
+            argv,stdin=(self.bench.frame if self.bench else frame)(req.provider,args,data,self.session,images,self.web)
             if self.cancel.is_set() or not self.authorize(req,self.session):
                 raise PermissionError("Grant expired")
-            code,_=run([str(path),*argv],stdin,self.folder,self.timeout,self.cancel,event,environment())
+            if self.bench:
+                code,_=run([str(path),*argv],stdin,self.bench.work,self.timeout,self.cancel,event,self.bench.environment(),room=64*2**20)
+                return code
+            code,_=run([str(path),*argv],stdin,folder if folder and req.provider=="agy" else self.folder,self.timeout,self.cancel,event,environment())
             return code
 
 

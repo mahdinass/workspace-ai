@@ -189,6 +189,30 @@ def test_the_same_packages_are_asked_once_per_goal(runtime):
     assert len(runtime.reviews)==2
 
 
+def test_only_new_packages_are_judged_in_auto_mode(runtime,monkeypatch):
+    """Packages the project had before the change need no verdict. Without auto mode the owner is still asked."""
+    scoped(runtime)
+    runtime.auto=True
+    heard,asked=[],[]
+    def packages(rt,task,plan,had=()):
+        heard.append(list(had))
+        return dict(decision="decline",reason="Not needed")
+    monkeypatch.setattr(auto,"packages",packages)
+    monkeypatch.setattr(implementation,"snapshot",lambda root,m:base)
+    runtime.policy.decisions.request=lambda proposal,*a:asked.append(proposal["python"])
+    base={"requirements.txt":"numpy>=1.21\n","a.py":"x=1\n"}
+    approve=implementation.approve_packages(runtime,"worker",base)
+    approve(dict(python=["numpy>=1.21"],npm=[],commands=[]))
+    assert not heard and not asked
+    runtime.auto=False
+    approve(dict(python=["numpy>=1.21"],npm=[],commands=[]))
+    assert asked==[["numpy>=1.21"]] and not heard
+    runtime.auto=True
+    with pytest.raises(implementation.Refused,match="declined"):
+        approve(dict(python=["numpy>=1.21","brand-new"],npm=[],commands=[]))
+    assert heard[-1]==["numpy>=1.21"] and len(asked)==1
+
+
 @pytest.mark.parametrize("verdict",["approve","decline"])
 def test_the_orchestrator_answers_for_packages(runtime,monkeypatch,verdict):
     log=[]

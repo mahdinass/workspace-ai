@@ -589,6 +589,11 @@ main {
   margin:9px 0 0
 }
 
+.chat-page.dropping .composer {
+  outline:2px dashed var(--accent);
+  outline-offset:3px
+}
+
 .attachments {
   display:flex;
   flex-wrap:wrap;
@@ -1991,6 +1996,7 @@ div.stack.run-card {padding:0;border:0}
 .plugin-tools {display:grid;gap:10px;max-height:46vh;overflow:auto}
 .plugin-tool {display:flex;align-items:flex-start;gap:10px;font-weight:400}
 .plugin-tool input {width:auto;margin-top:3px}
+.plugin-first {padding-bottom:12px;border-bottom:1px solid var(--line)}
 @media(max-width:640px) {
   .room-helper {margin-left:0}
   .helper-line {flex-wrap:wrap}

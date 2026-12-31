@@ -1,6 +1,7 @@
 """Official CLI contracts. No transmission until the separate live release gate."""
 import hashlib
 import json
+import re
 import os
 from pathlib import Path
 import subprocess
@@ -171,12 +172,15 @@ def web_notes(item):
         values=info.get("parameters") if isinstance(info.get("parameters"),dict) else {}
         if step.get("tool_name")=="search_web":
             add("search",values.get("query"))
+        elif step.get("tool_name") in ("read_file","view_file"):
+            for name in dict.fromkeys(re.findall(r"picture-\d\d",json.dumps(values))):
+                add("picture",name)
         elif str(step.get("tool_name","")).startswith("read_url"):
             add("open",next((v for k,v in values.items() if "url" in k.lower()),None))
     return notes
 
 
-def execute(req, prompt, *, transport=None, progress=None, raw_response=False, trace=None):
+def execute(req, prompt, *, transport=None, progress=None, raw_response=False, trace=None, own=False):
     start = time.monotonic()
     if transport is None:
         return Result(request=req, status="blocked", elapsed=0.0,
@@ -185,6 +189,7 @@ def execute(req, prompt, *, transport=None, progress=None, raw_response=False, t
     trace={} if trace is None else trace
     trace["prompt_sha256"]=digest(prompt)
     trace["native"]=[]
+    waiting={}
     class QuotaExhausted(ValueError):
         pass
     def event(raw):
@@ -244,11 +249,16 @@ def execute(req, prompt, *, transport=None, progress=None, raw_response=False, t
         if isinstance(item.get("message"),dict) and item["message"].get("model"):
             state["actual_model"]=item["message"]["model"]
         for note in web_notes(item):
-            seen=trace.setdefault("web",[])
+            seen=trace.setdefault("opened" if note[0]=="picture" else "web",[])
             if note not in seen and len(seen)<80:
                 seen.append(note)
-        if progress:
-            import re
+        if own:
+            # The app works in a private copy with its own tools. What it ran is kept as a record.
+            from .native import commands
+            trace.setdefault("commands",[]).extend(commands(item,waiting))
+            if progress:
+                progress(kind if re.fullmatch(r"[a-z_.-]{1,48}",kind) else "other")
+        elif progress:
             progress(kind if re.fullmatch(r"[a-z_.-]{1,48}",kind) else "other")
             if item.get("permission_denials") or kind in ("permission_denied","tool_denied"):
                 progress("native_denial_reported")
@@ -301,6 +311,9 @@ def execute(req, prompt, *, transport=None, progress=None, raw_response=False, t
             raise Fault("envelope","truncated_response","Stream ended before final event")
         if state.get("summary") is not None and not isinstance(state["summary"],str):
             raise Fault("content","invalid_native_envelope","Final content must be text or supported structured output")
+        if own and not (state.get("summary") or "").strip():
+            # Antigravity ends the turn without words when a tool was refused.
+            state["summary"]=json.dumps({"stopped":True})
         if not (state.get("summary") or "").strip():
             raise Fault("content","missing_content","Terminal event lacks model content")
         try:

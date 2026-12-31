@@ -209,7 +209,7 @@ const progressText={
   reused:d=>'Keeping '+Object.keys(d).length+(Object.keys(d).length===1?' finished step':' finished steps')+' and improving the rest.',
   project_look:()=>'Looking through the project’s files.',
   experiment_started:d=>'Running an experiment: '+d.command,
-  experiment:d=>d.passed?'The experiment finished.':'The experiment failed. Working on it.',
+  experiment:d=>d.own?(d.passed?'Ran: ':'Did not pass yet: ')+d.command.slice(0,160):d.passed?'The experiment finished.':'The experiment failed. Working on it.',
   plan:d=>'Plan ready with '+d.length+(d.length===1?' step.':' steps.'),
   provider_retry:()=>'A model call failed. Trying again.',
   goal_replan:()=>'One step failed, so agents are trying another approach.',
@@ -224,7 +224,7 @@ const progressText={
   download_checked:d=>'Checked '+d.count+(d.count===1?' download':' downloads')+' for malware. Nothing was blocked.',
   scan_note:d=>d.summary,
   plugin_added:d=>'Added the plugin '+d.name+'.',
-  packages_approved:d=>d.by==='scan'?'Checking the packages for malware before they are used.':d.by==='orchestrator'?'The orchestrator allowed the packages the project needs.':'The packages are allowed.',
+  packages_approved:d=>['scan','project'].includes(d.by)?'Checking the packages for malware before they are used.':d.by==='orchestrator'?'The orchestrator allowed the packages the project needs.':'The packages are allowed.',
   steer:()=>'Your guidance will be used in the next step.',
   memory_resumed:()=>'Enough memory is free again. Continuing.'
 };
@@ -538,7 +538,7 @@ function renderChat(){
     if(answered&&!present.has(answered.dataset.part)&&present.size&&!sending)answered.scrollIntoView({block:'start'});else scroll.scrollTop=scroll.scrollHeight;
   }
   const goal=currentGoal(),talk=currentRoom(),room=roomMode(),running=goal||talk;
-  updateSend();$('message').disabled=!pid||sending;$('attach-file').disabled=!pid||sending||!operations?.access.routes||!!running;
+  updateSend();$('message').disabled=!pid||sending;$('attach-file').disabled=!pid||sending||!!running;
   $('goal-mode').disabled=!!goal||sending;
   $('goal-mode-label').hidden=room;
   $('chat-mode').hidden=!pid||!(messages.length||runs.length||sending);
@@ -656,7 +656,7 @@ async function openOperator(sendAfter=false){
   openWeb.checked=saved?!!saved.open_web:true;
   const [look,lookLabel]=operatorCheck('Let agents look through this project’s files on their own');
   look.checked=saved?saved.project_files!==false:true;
-  const [measure,measureLabel]=operatorCheck('Let agents run longer experiments in a sealed copy');
+  const [measure,measureLabel]=operatorCheck('Let agents work with their own tools and run programs in a sealed copy');
   measure.checked=saved?saved.experiments!==false:true;measureLabel.hidden=profile.value!=='implementation';
   const [auto,autoLabel]=operatorCheck('Auto mode: the orchestrator decides about file changes and downloads, so nobody waits for you');
   auto.checked=saved?.auto!==false;autoLabel.hidden=measureLabel.hidden;
@@ -807,7 +807,7 @@ function showOperatorReview(project,review,back,pending){
   host.append(node('p','small muted','For a goal in the chat, agents plan and revise without asking you.'+(review.auto?'':' File changes always ask.')));
   if(missing.length)host.append(label);
   if(review.project_files)host.append(node('p','small','Agents may search and open any text file in this project, and send what they read to these models. Hidden files and files that look like they hold a password are left out.'));
-  if(review.experiments)host.append(node('p','small','Agents may run Python experiments on the project’s data for up to 2 hours each, in a sealed copy without internet. What they print goes to these models.'+(review.auto?'':' Results reach the project only when you approve them.')));
+  if(review.experiments)host.append(node('p','small','Agents may read, edit and run programs with the tools of their own apps, in a sealed copy of this project. Programs there have no internet and cannot see your other files. What they read and print goes to these models.'+(review.auto?'':' Changes reach the project only when you approve them.')));
   if(review.full)for(const text of fullTerms(review))host.append(node('p','small',text));
   if(review.auto&&!review.full)host.append(node('p','small','Auto mode is on. The orchestrator decides which tested file changes are saved and which public packages may be downloaded for the sandbox. You can undo saved changes. Sending a form still asks you.'));
   if(review.open_web)host.append(node('p','small','Agents may search the web and read any public page. Search words go to the providers and the sites. No sign-in, forms or downloads.'));
@@ -849,7 +849,7 @@ async function openStart(){
   const [full,fullLabel]=operatorCheck('Full autonomy: agents install and use plugins and packages themselves, and save changes without asking');full.checked=!!saved?.full;
   const [web,webLabel]=operatorCheck('Let agents search and read the web on their own');web.checked=saved?!!saved.open_web||!saved.browser_pages?.length:true;
   const [look,lookLabel]=operatorCheck('Let agents look through this project’s files on their own');look.checked=saved?saved.project_files!==false:true;
-  const [measure,measureLabel]=operatorCheck('Let agents run longer experiments in a sealed copy');measure.checked=saved?saved.experiments!==false:true;
+  const [measure,measureLabel]=operatorCheck('Let agents work with their own tools and run programs in a sealed copy');measure.checked=saved?saved.experiments!==false:true;
   const app=node('input');app.value=saved?.desktop_app||'';app.placeholder='app.py';
   const appLabel=operatorLabel('A Tkinter app in this project that agents may run and test',app);
   const [remember,rememberLabel]=operatorCheck('Remember this so I only approve once');remember.checked=saved?.remember_access!==false;
@@ -908,7 +908,7 @@ async function openStart(){
       ...(review.full?fullTerms(review).map(text=>node('li','',text)):[]),
       review.full?null:node('li','',review.execution_profile==='implementation'?review.auto?'Auto mode: agents test file changes in a sandbox, and the orchestrator decides what is saved. It also decides which public packages may be downloaded for the sandbox. You can undo saved changes.':'Prepare file changes and test them in a sandbox. You approve each change before it is saved.':review.project_files?'Agents cannot change files.':'Agents may read files you attach. They cannot change files.'),
       review.project_files?node('li','','Search and open any text file in the project. Hidden files and files that look like they hold a password are left out.'):null,
-      review.experiments?node('li','','Run Python experiments on the project’s data for up to 2 hours each, in a sealed copy without internet. What they print goes to the models.'+(review.auto?'':' Results reach the project only when you approve them.')):null,
+      review.experiments?node('li','','Read, edit and run programs with the tools of their own apps, in a sealed copy of the project. Programs there have no internet and cannot see your other files. What they read and print goes to the models.'+(review.auto?'':' Changes reach the project only when you approve them.')):null,
       review.open_web?node('li','','Search the web and read any public page. Agents choose the sources. They cannot sign in, send forms or download files this way.'):null,
       ...(review.browser_pages||[]).map(page=>node('li','','Browse '+page+' and the pages below it.')),
       review.desktop_app?node('li','','Run '+review.desktop_app+' in a disposable copy, separate from your windows and files.'):null,
@@ -949,7 +949,7 @@ $('composer').onsubmit=e=>{e.preventDefault();safe(async()=>{
     if(!await agentsReady(project,original))return;
     $('compose-more').open=false;
     const mode=$('goal-mode').value,active=currentGoal(),discuss=!active&&(roomMode()||mode==='discuss');
-    const simple=mode==='chat'||(mode==='auto'&&/^(hi|hello|thanks|what is|what are|who is|how do i|why is)\b/i.test(text)&&text.length<180);
+    const simple=mode==='chat'||(mode==='auto'&&!selected.length&&/^(hi|hello|thanks|what is|what are|who is|how do i|why is)\b/i.test(text)&&text.length<180);
     const op=active?'steer':discuss?'room':simple?'chat':'goal';
     if(active&&selected.length)throw Error('Send text guidance without attachments.');
     if(!['goal','room'].includes(op)&&text.length>2000)throw Error('Keep '+(op==='steer'?'guidance':'questions')+' under 2,000 characters.');
@@ -962,7 +962,7 @@ $('composer').onsubmit=e=>{e.preventDefault();safe(async()=>{
 $('message').onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();if(!$('send').disabled)$('composer').requestSubmit();}};
 $('message').oninput=updateSend;
 
-const ATTACHED=20000;
+const ATTACHED=25*1048576;
 let editingProject=null;
 function openProject(existing=null){
   editingProject=existing;$('project-form').reset();$('project-id').dataset.manual='';$('project-error').textContent='';
@@ -1004,9 +1004,36 @@ $('project-form').onsubmit=async e=>{
 document.querySelectorAll('[data-close]').forEach(el=>el.onclick=()=>$(el.dataset.close).close());
 
 function renderAttachments(){clear($('attachments'),...attachments.map(path=>button(path+' ×',()=>{attachments=attachments.filter(x=>x!==path);renderAttachments()},'quiet')))}
-function attachPath(path){if(attachments.includes(path))return;if(attachments.length>=3){message('Choose at most three bounded text attachments.',true);return}attachments.push(path);renderAttachments()}
-$('attach-file').onclick=()=>{$('attachment-path').value='';$('attachment-error').textContent='';clear($('attachment-choices'),...(projectData?.files||[]).filter(f=>f.attachable!==false&&f.bytes<=ATTACHED).map(f=>button(f.path,()=>{attachPath(f.path);$('attachment-dialog').close()})));if(!$('attachment-choices').children.length)$('attachment-choices').append(empty('No text files to attach here.'));$('attachment-dialog').showModal()};
-$('attachment-open').onsubmit=async e=>{e.preventDefault();const project=pid;try{const file=await command({op:'file_lookup',project,path:$('attachment-path').value.trim()});if(!file.attachable)throw Error('The existing provider attachment contract supports text files.');if(file.bytes>ATTACHED)throw Error('Attach files of up to 20,000 bytes.');if(pid===project){attachPath(file.path);$('attachment-dialog').close()}}catch(error){$('attachment-error').textContent=error.message}};
+function attachPath(path){if(attachments.includes(path))return;if(attachments.length>=3){message('Attach up to three files at a time.',true);return}attachments.push(path);renderAttachments()}
+$('attach-file').onclick=()=>{$('compose-more').open=false;$('attachment-path').value='';$('attachment-error').textContent='';clear($('attachment-choices'),...(projectData?.files||[]).filter(f=>f.attachable!==false&&f.bytes<=ATTACHED).map(f=>button(f.path,()=>{attachPath(f.path);$('attachment-dialog').close()})));if(!$('attachment-choices').children.length)$('attachment-choices').append(empty('No files here yet.'));$('attachment-dialog').showModal()};
+$('attachment-open').onsubmit=async e=>{e.preventDefault();const project=pid;try{const file=await command({op:'file_lookup',project,path:$('attachment-path').value.trim()});if(!file.attachable)throw Error('Agents cannot read this kind of file yet.');if(file.bytes>ATTACHED)throw Error('Use files of up to 25 MB.');if(pid===project){attachPath(file.path);$('attachment-dialog').close()}}catch(error){$('attachment-error').textContent=error.message}};
+
+// Files from this computer are copied into the project, so agents and later chats can find them again.
+async function addFiles(files){
+  const project=pid;if(!project||!files.length)return;
+  for(const file of files){
+    if(attachments.length>=3)throw Error('Attach up to three files at a time.');
+    if(file.size>ATTACHED)throw Error(file.name+' is larger than 25 MB.');
+    message('Adding '+file.name+'…');
+    const response=await fetch(qs('/attach',{project_id:project,name:file.name}),{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/octet-stream'},body:file});
+    if(!response.ok){let detail;try{detail=(await response.json()).detail}catch{}throw Error(file.name+': '+(typeof detail==='string'?detail:'this file could not be added.'))}
+    const added=await response.json();if(pid!==project)return;attachPath(added.path);
+  }
+  message('');
+}
+const canAttach=()=>!$('attach-file').disabled;
+$('attachment-computer').onclick=()=>$('attachment-files').click();
+$('attachment-files').onchange=async e=>{const files=[...e.target.files];e.target.value='';$('attachment-error').textContent='';try{await addFiles(files);$('attachment-dialog').close()}catch(error){message('');$('attachment-error').textContent=error.message}};
+const chatPage=document.querySelector('[data-page="chat"]');
+chatPage.ondragover=e=>{if([...e.dataTransfer.types].includes('Files')){e.preventDefault();chatPage.classList.toggle('dropping',canAttach())}};
+chatPage.ondragleave=e=>{if(!chatPage.contains(e.relatedTarget))chatPage.classList.remove('dropping')};
+chatPage.ondrop=e=>{if(!e.dataTransfer.files.length)return;e.preventDefault();chatPage.classList.remove('dropping');if(canAttach())safe(()=>addFiles([...e.dataTransfer.files]))};
+$('message').onpaste=e=>{
+  // Text copied from Word also carries a picture of itself. Then the text is what was meant.
+  const files=[...e.clipboardData.files];if(!files.length||e.clipboardData.types.includes('text/plain')||!canAttach())return;
+  e.preventDefault();const stamp=new Date().toISOString().slice(0,19).replace(/[:T]/g,'-');
+  safe(()=>addFiles(files.map(f=>f.type.startsWith('image/')&&/^image\.\w+$/.test(f.name)?new File([f],'pasted '+stamp+f.name.slice(5),{type:f.type}):f)));
+};
 
 function taskNodes(){
   const events=operations?.events||[],tasks=new Map();
@@ -1333,7 +1360,7 @@ function renderFiles(){
   selectOptions($('file-run'),runOptions(),rid);const query=$('file-filter').value.toLowerCase();const rows=(projectData?.files||[]).filter(f=>f.path.toLowerCase().includes(query));
   $('file-path').disabled=!pid;$('file-open').querySelector('button').disabled=!pid;
   const size=bytes=>bytes<1024?bytes+' bytes':bytes<1048576?Math.round(bytes/1024)+' KB':(bytes/1048576).toFixed(1)+' MB';
-  const cards=rows.map(f=>{const attach=button('Use in chat',()=>{attachPath(f.path);chooseView('chat')},'quiet');attach.disabled=f.attachable===false||f.bytes>ATTACHED||!operations?.access.routes;
+  const cards=rows.map(f=>{const attach=button('Use in chat',()=>{attachPath(f.path);chooseView('chat')},'quiet');attach.disabled=f.attachable===false||f.bytes>ATTACHED;
     return add(node('div','file-row'),add(node('span'),node('strong','',f.path),node('p','small muted',size(f.bytes))),add(node('div','toolbar'),button('Open',()=>previewFile(f.path)),attach))});
   clear($('files-list'),...(cards.length?cards:[empty(!pid?'Create a project first.':query?'No file matches that.':'No files yet. Files that agents make for a goal appear here.')]));
 }
@@ -1514,23 +1541,75 @@ function renderSettings(){
   const grant=operations?.operator?.profile,on=operations?.access.routes;
   const change=button(on?'Change':'Turn on agents',openOperator);change.disabled=!operations?.operator?.enabled;
   const off=button('Turn off',()=>$('operator-lock').onclick(),'danger');
-  const allowed=grant?[profileNames[m.execution_profile||'research'],grant.open_web?'Search and read the web':null,grant.project_files?'Look through the project’s files':null,grant.experiments&&m.execution_profile==='implementation'?'Run experiments in a sealed copy':null,fullOn()?'Full autonomy: agents install and use plugins and packages themselves':null,autoOn()?'Auto mode: the orchestrator decides about file changes'+(fullOn()?'':' and downloads'):null,grant.browser_pages?.length?'Open '+grant.browser_pages.join(', '):null,grant.desktop_app?'Run '+grant.desktop_app+' in a separate copy':null,grant.recall_answers?'Reuse earlier answers from this project':null].filter(Boolean):[];
+  const allowed=grant?[profileNames[m.execution_profile||'research'],grant.open_web?'Search and read the web':null,grant.project_files?'Look through the project’s files':null,grant.experiments&&m.execution_profile==='implementation'?'Work with their own tools in a sealed copy':null,fullOn()?'Full autonomy: agents install and use plugins and packages themselves':null,autoOn()?'Auto mode: the orchestrator decides about file changes'+(fullOn()?'':' and downloads'):null,grant.browser_pages?.length?'Open '+grant.browser_pages.join(', '):null,grant.desktop_app?'Run '+grant.desktop_app+' in a separate copy':null,grant.recall_answers?'Reuse earlier answers from this project':null].filter(Boolean):[];
   clear(host,add(node('div','card setting'),add(node('div'),node('h2','',m.project.name),node('p','',m.objectives.problem_definition),about),edit),
     add(node('div','card setting'),add(node('div'),node('h2','','What agents may do'),node('p','muted',operations?accessNote(operations):''),(on||operations?.operator?.remembered)&&allowed.length?add(node('ul','info-list'),...allowed.map(x=>node('li','',x))):null,
-      operations?.operator?.reason?node('p','small muted',operations.operator.reason):null),add(node('div','toolbar'),change,$('operator-lock').hidden?null:off)),pluginCard());
+      operations?.operator?.reason?node('p','small muted',operations.operator.reason):null),add(node('div','toolbar'),change,$('operator-lock').hidden?null:off)),wishCard(),skillCard(),appCard(),pluginCard(),siteCard());
+}
+function wishCard(){
+  const text=projectData.instructions||'';
+  const edit=button(text?'Change':'Write them',()=>{
+    const box=node('textarea');box.value=text;box.maxLength=3000;box.rows=7;box.placeholder='Answer in simple English. Keep it short.';box.setAttribute('aria-label','Your instructions');
+    confirmAction('Your instructions',add(node('div','stack'),box,node('p','small muted','ChatGPT, Claude and Gemini follow these in every project.')),'Save',async()=>{await command({op:'instructions',project:pid,text:box.value});await poll(true);message('Saved for all projects.')});
+  });
+  return add(node('div','card setting'),add(node('div','grow'),node('h2','','Your instructions'),node('p',text?'':'muted',text||'How all agents should work and write, in every project.')),edit);
+}
+function chooser(title,intro,load){
+  // One list with switches. Each switch saves by itself.
+  $('choice-title').textContent=title;$('choice-error').textContent='';clear($('choice-content'),node('p','muted',intro),node('p','muted','Loading…'));$('choice-dialog').showModal();
+  const flip=(row,save)=>{const box=node('input');box.type='checkbox';box.checked=row.on;
+    box.onchange=async()=>{box.disabled=true;$('choice-error').textContent='';try{await save(box.checked)}catch(error){box.checked=!box.checked;$('choice-error').textContent=error.message}finally{box.disabled=false}};
+    const label=add(node('label','plugin-tool'),box,add(node('span','grow'),node('strong','',row.title),node('span','muted small',row.note)));label.dataset.words=(row.title+' '+row.note).toLowerCase();return label};
+  load(flip).then(({rows,note})=>{
+    const search=node('input');search.type='search';search.placeholder='Search';search.setAttribute('aria-label','Search the list');search.oninput=()=>{for(const r of rows)r.hidden=!r.dataset.words.includes(search.value.trim().toLowerCase())};
+    clear($('choice-content'),node('p','muted',intro),rows.length>8?search:null,add(node('div','plugin-tools'),...rows),note?node('p','small muted',note):null)
+  }).catch(error=>{clear($('choice-content'));$('choice-error').textContent=error.message});
+}
+function skillCard(){
+  return add(node('div','card setting'),add(node('div','grow'),node('h2','','Skills'),node('p','muted','Guides you installed for Claude and ChatGPT. Agents get the few that fit their work.')),button('Choose skills',()=>{const project=pid;
+    chooser('Skills','For all projects.',async flip=>{const {skills}=await command({op:'skill_list',project});
+      return {rows:skills.map(s=>flip({title:s.name,note:'From '+s.app+(s.only?', only for its own models':'')+'. '+s.does,on:s.on},on=>command({op:'skill_switch',project,name:s.name,on}))),note:'Skills that control another app or stop to ask you first start switched off.'}})}));
+}
+function appCard(){
+  const on=projectData.apps||[],free=projectData.apps_auto,text=on.length?on.join(', '):free?'None used yet.':'Apps from your ChatGPT and Claude accounts, such as Gmail or Notion. All are off in this project.';
+  return add(node('div','card setting'),add(node('div','grow'),node('h2','','Connected apps'),node('p',on.length?'':'muted',text),free?node('p','small muted','Agents switch on the apps they need.'):null),button('Choose apps',()=>{const project=pid;
+    chooser('Connected apps','For this project. Agents can search and read, but not send, change or delete anything.',async flip=>{const {apps,silent,auto}=await command({op:'app_list',project}),show=async()=>{if(pid===project)await poll(true)};
+      const all=flip({title:'Agents switch on what they need',note:'They may then read any app below without asking you, except those you switch off here.',on:auto},async on=>{await command({op:'app_auto',project,on,approved:on});await show()});all.classList.add('plugin-first');
+      return {rows:[all,...apps.map(a=>flip({title:a.name,note:'From '+a.via+(a.by==='agents'&&a.on?', switched on by an agent':a.never?', you switched it off':''),on:a.on},async on=>{await command({op:'app_switch',project,key:a.key,on,approved:on});await show()}))],
+        note:'What an agent reads there goes to the models that work in this project: ChatGPT, Claude and Gemini.'+(silent.length?' '+silent.join(' and ')+' did not answer. Check that you are signed in, then open this again.':'')}})}));
 }
 function pluginCard(){
-  const rows=(projectData.plugins||[]).map(p=>add(node('li'),add(node('div','grow'),node('strong','',p.name),node('span','muted small',(p.by==='agents'?'Added by agents'+(p.source?' from '+p.source:'')+'. ':'')+p.tools.length+(p.tools.length===1?' tool: ':' tools: ')+p.tools.join(', '))),
+  const rows=(projectData.plugins||[]).map(p=>add(node('li'),add(node('div','grow'),node('strong','',p.name),node('span','muted small',(p.access==='signin'?'You are signed in. ':p.access==='key'?'Uses your key. ':'')+(p.by==='agents'?'Added by agents'+(p.source?' from '+p.source:'')+'. ':'')+p.tools.length+(p.tools.length===1?' tool: ':' tools: ')+p.tools.join(', '))),
     button('Remove',()=>confirmAction('Remove '+p.name+'?',node('p','','Agents can no longer use it. You can connect it again.'),'Remove',async()=>{await command({op:'plugin_remove',project:pid,name:p.name});await poll(true)}),'quiet')));
   return add(node('div','card setting'),add(node('div','grow'),node('h2','','Plugins'),node('p','muted',fullOn()?'Tools that agents may use, connected through MCP. Agents can add more themselves.':'Tools that helpers in discussions may use, connected through MCP.'),rows.length?add(node('ul','plugin-list'),...rows):null),button('Add plugin',openPlugin));
+}
+function siteCard(){
+  const rows=(projectData.sites||[]).map(host=>add(node('li'),add(node('div','grow'),node('strong','',host),node('span','muted small','You are signed in')),
+    button('Remove',()=>confirmAction('Remove '+host+'?',node('p','','The saved sign-in is deleted from this computer.'),'Remove',async()=>{await command({op:'site_remove',project:pid,host});await poll(true)}),'quiet')));
+  return add(node('div','card setting'),add(node('div','grow'),node('h2','','Websites'),node('p','muted','Sites that need you to sign in. Agents can then read pages there as you.'),rows.length?add(node('ul','plugin-list'),...rows):null),button('Sign in to a site',openSite));
+}
+function openSite(){
+  const project=pid,address=node('input');address.type='url';address.maxLength=600;address.placeholder='https://example.com/login';address.spellcheck=false;address.setAttribute('aria-label','Address of the sign-in page');
+  confirmAction('Sign in to a site',add(node('div','stack'),address,
+    node('p','','A separate Edge window opens. Sign in there yourself, then close the window.'),
+    node('p','small muted','Agents in this project can then open pages of this site and send what they read to the models. They only read, and never see your password. Windows encrypts the sign-in on this computer.')),
+    'Open the window',async()=>{message('Sign in in the new window, then close it.');const done=await command({op:'site_add',project,address:address.value,approved:true});if(pid===project)await poll(true);message('Agents can now read '+done.host+'.')});
 }
 function openPlugin(){
   const project=pid,host=$('plugin-content');$('plugin-error').textContent='';
   const attempt=async(control,label,fn)=>{const text=control.textContent;control.disabled=true;control.textContent=label;$('plugin-error').textContent='';try{await fn()}catch(error){$('plugin-error').textContent=error.message}finally{control.disabled=false;control.textContent=text}};
   const name=node('input'),start=node('input');name.maxLength=40;start.maxLength=600;name.placeholder='Papers';start.placeholder='https://example.com/mcp or npx -y some-plugin';start.spellcheck=false;
-  const next=button('Look at its tools',()=>attempt(next,'Starting the plugin…',async()=>{
-    const seen=await command({op:'plugin_check',project,name:name.value,start:start.value});if($('plugin-dialog').open)choose(seen);
-  }),'primary');
+  const keys=[],keyRows=node('div','stack'),note=node('p','small');note.hidden=true;
+  const addKey=()=>{const label=node('input'),value=node('input');label.maxLength=60;label.placeholder='SERVICE_API_KEY';label.setAttribute('aria-label','Name of the key');value.type='password';value.autocomplete='off';value.maxLength=4000;value.placeholder='The key';value.setAttribute('aria-label','The key');keys.push([label,value]);keyRows.append(add(node('div','toolbar'),label,value))};
+  const look=async signin=>{
+    const seen=await command({op:'plugin_check',project,name:name.value,start:start.value,signin,keys:signin?[]:keys.map(([n,v])=>({name:n.value,value:v.value})).filter(k=>k.name.trim()||k.value.trim())});
+    if(!$('plugin-dialog').open)return;
+    if(!seen.needs){for(const [,v] of keys)v.value='';choose(seen);return}
+    note.textContent=seen.needs+(seen.signin?' Sign in on the service’s own page, or type a key below.':'');note.hidden=false;enter.hidden=!seen.signin;access.open=true;
+  };
+  const next=button('Look at its tools',()=>attempt(next,'Starting the plugin…',()=>look(false)),'primary');
+  const enter=button('Sign in with my browser',()=>attempt(enter,'Finish signing in in your browser…',()=>look(true)));enter.hidden=true;
+  const access=add(node('details'),node('summary','','This plugin needs a key'),keyRows,node('p','small muted','The plugin’s own instructions give the name. For an address the name can stay empty. Windows encrypts the key on this computer. Agents never see it.'),button('Another key',addKey,'quiet'));addKey();
   const choose=seen=>{
     const boxes=seen.tools.map(t=>{const box=node('input');box.type='checkbox';box.checked=t.reads;box.value=t.name;return [box,add(node('label','plugin-tool'),box,add(node('span','grow'),node('strong','',t.name),t.reads?null:node('span','muted small','May change things'),node('span','muted small',t.does.slice(0,220))))]});
     const save=button('Add plugin',()=>attempt(save,'Adding…',async()=>{
@@ -1540,7 +1619,7 @@ function openPlugin(){
       node('p','small muted','The descriptions come from the plugin. A tool that is not marked as reading only may change or send something.'),add(node('div','toolbar'),save));
   };
   clear(host,add(node('label','','Name'),name),add(node('label','','Address or start command'),start),
-    node('p','small muted','npx and uvx plugins are checked for malware and installed in the project folder first, which can take a few minutes. A plugin runs with your own rights, so add only plugins you trust. Plugins that need a key or a sign-in do not work yet.'),add(node('div','toolbar'),next));
+    node('p','small muted','npx and uvx plugins are checked for malware and installed in the project folder first, which can take a few minutes. A plugin runs with your own rights, so add only plugins you trust.'),access,note,add(node('div','toolbar'),next,enter));
   start.onkeydown=event=>{if(event.key==='Enter'){event.preventDefault();next.click()}};
   $('plugin-dialog').showModal();name.focus();
 }

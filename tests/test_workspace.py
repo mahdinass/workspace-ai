@@ -163,7 +163,7 @@ def test_workspace_journey(tmp_path,monkeypatch):
         image=base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+T9ZkAAAAASUVORK5CYII=")
         (tmp_path/"Projects/fixture-demo/figure.png").write_bytes(image)
         assert call("file_preview",project=project,path="figure.png")["mime"]=="image/png"
-        assert call("file_lookup",project=project,path="figure.png")["attachable"] is False
+        assert call("file_lookup",project=project,path="figure.png")["attachable"] is True
         run=call("start",project=project,conversation=first)["run"]
         stage=wait(ctl,run)[2];assert stage["stage"]=="plan"
         old=manifest().model_dump()

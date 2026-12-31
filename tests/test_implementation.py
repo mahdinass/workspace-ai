@@ -207,3 +207,29 @@ def test_rollback(runtime,monkeypatch):
     with pytest.raises(OSError):
         submit(runtime)
     assert edits.snapshot(runtime.root,runtime.m)==base
+
+
+def test_temporary_folders_work_in_the_sandbox(tmp_path):
+    """Python makes these folders with a permission that shuts the sandbox out of its own folder, and then cleans up forever."""
+    import threading
+    from workspace_ai import windows_box as box
+    code=("import tempfile,pathlib\n"
+          "with tempfile.TemporaryDirectory() as d:\n"
+          "    p=pathlib.Path(d)/'a.txt'\n    p.write_text('seven')\n    print(p.read_text())\n"
+          "print(pathlib.Path(d).exists())\n")
+    with box.identity() as sid:
+        box.prepare(tmp_path,sid)
+        (tmp_path/"work/t.py").write_text(code)
+        assert box.launch(tmp_path,sid,[str(tmp_path/"runtime/python.exe"),"t.py"],threading.Event(),15)==(0,"seven\r\nFalse\r\n")
+
+
+def test_a_folder_windows_still_holds_does_not_end_the_goal(runtime,monkeypatch):
+    held=[]
+    def execute(folder,*a,**k):
+        held.append(open(folder/"work/held.txt","w"))
+        return 0,"1 passed"
+    monkeypatch.setattr("workspace_ai.windows_box.execute",execute)
+    try:
+        assert edits.verify(runtime.store.home,{"fixture.json":"{}"},"check",runtime.stop)["passed"]
+    finally:
+        held[0].close()

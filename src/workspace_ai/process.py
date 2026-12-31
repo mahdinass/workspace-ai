@@ -9,7 +9,7 @@ from pathlib import Path
 from ctypes import wintypes as w
 
 
-def run(argv, data, cwd, timeout, cancel=None, progress=None, env=None, *, reply=None,memory_mib=None):
+def run(argv, data, cwd, timeout, cancel=None, progress=None, env=None, *, reply=None,memory_mib=None,room=8388608):
     # Trusted isolated launcher waits on stdin until job assignment succeeds.
     wrapper = ("import json,sys,subprocess;args=json.loads(sys.stdin.buffer.readline());"
                "raise SystemExit(subprocess.run(args,input=sys.stdin.buffer.read()).returncode)")
@@ -57,9 +57,9 @@ def run(argv, data, cwd, timeout, cancel=None, progress=None, env=None, *, reply
         def receive():
             total = 0
             try:
-                for line in iter(lambda: proc.stdout.readline(1048577), b""):
+                for line in iter(lambda: proc.stdout.readline(max(1048576,room//8)+1), b""):
                     total += len(line)
-                    if total > 8388608 or len(line) > 1048576:
+                    if total > room or len(line) > max(1048576,room//8):
                         raise ValueError("Output limit")
                     lines.append(line)
                     if progress:

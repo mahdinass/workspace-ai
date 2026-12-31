@@ -61,6 +61,16 @@ def allow(folder,sid,write=False):
     sec.SetNamedSecurityInfo(str(folder),sec.SE_FILE_OBJECT,sec.DACL_SECURITY_INFORMATION,None,None,dacl,None)
 
 
+# On Windows Python gives a folder made with mode 0700, as tempfile and pytest do, a permission list that names only the
+# user. That shuts the AppContainer out of its own folder. These folders inherit from the disposable copy instead.
+FOLDERS="""import os
+_mkdir=os.mkdir
+def mkdir(path,mode=0o777,**kw):
+    return _mkdir(path,0o777 if mode==0o700 else mode,**kw)
+os.mkdir=mkdir
+"""
+
+
 def runtime(folder):
     base=Path(sys.base_prefix)
     ignore=shutil.ignore_patterns("site-packages","__pycache__","*.pyc","test","tests","idlelib","tkinter","ensurepip")
@@ -74,6 +84,7 @@ def runtime(folder):
         for meta in packages.glob(name+"-*.dist-info"):
             shutil.copytree(meta,folder/"Lib"/meta.name)
     shutil.copyfile(packages/"py.py",folder/"Lib/py.py")
+    (folder/"Lib/sitecustomize.py").write_text(FOLDERS,encoding="utf-8")
 
 
 @contextmanager
@@ -103,7 +114,21 @@ def execute(folder,sid,argv,cancel,timeout=120,*,desktop_preview=False,memory=20
     return launch(folder,sid,argv,cancel,timeout,memory=memory,tail=tail)
 
 
-def launch(folder,sid,argv,cancel,timeout,*,desktop=None,memory=2048,tail=16000):
+def shell(command):
+    return [os.environ["SYSTEMROOT"]+r"\System32\cmd.exe","/d","/s","/c",command]
+
+
+def bench_environment(folder):
+    """Programs of a workbench find its own Python and packages and keep everything temporary inside it."""
+    tmp,site,system=folder/"temp",folder/"temp"/"installed",os.environ["SYSTEMROOT"]
+    return dict(SYSTEMROOT=system,TEMP=str(tmp),TMP=str(tmp),USERPROFILE=str(tmp),HOME=str(tmp),APPDATA=str(tmp),LOCALAPPDATA=str(tmp),
+                COMSPEC=system+r"\System32\cmd.exe",PATHEXT=".COM;.EXE;.BAT;.CMD",MPLBACKEND="Agg",
+                PATH=os.pathsep.join([str(folder/"runtime"),system+r"\System32",system+r"\System32\WindowsPowerShell\v1.0"]),
+                PYTHONPATH=os.pathsep.join([str(site),str(folder/"work"/"src")]),PYTHONUTF8="1",PYTHONDONTWRITEBYTECODE="1",
+                PYTEST_DISABLE_PLUGIN_AUTOLOAD="1",PYTEST_ADDOPTS="-p no:cacheprovider --basetemp="+(tmp/"pytest").as_posix(),CI="true",NO_COLOR="1")
+
+
+def launch(folder,sid,argv,cancel,timeout,*,desktop=None,memory=2048,tail=16000,env=None):
     """Assign the suspended child to a bounded kill-on-close job before resuming."""
     if c.sizeof(P)!=8 or c.sizeof(Startup)!=112:
         raise RuntimeError("Windows x64 required")
@@ -139,11 +164,13 @@ def launch(folder,sid,argv,cancel,timeout,*,desktop=None,memory=2048,tail=16000)
             startup.desktop=c.addressof(station)
         cwd=folder/"work"
         tmp=folder/"temp"
-        env=dict(SYSTEMROOT=os.environ["SYSTEMROOT"],TEMP=str(tmp),TMP=str(tmp),USERPROFILE=str(tmp),
+        env=env or dict(SYSTEMROOT=os.environ["SYSTEMROOT"],TEMP=str(tmp),TMP=str(tmp),USERPROFILE=str(tmp),
                  PATH=str(folder/"runtime"),PYTEST_DISABLE_PLUGIN_AUTOLOAD="1",PYTHONUTF8="1",
                  PYTHONDONTWRITEBYTECODE="1",HOME=str(tmp),APPDATA=str(tmp),LOCALAPPDATA=str(tmp))
         block=c.create_unicode_buffer("".join(f"{k}={v}\0" for k,v in sorted(env.items()))+"\0")
-        command=c.create_unicode_buffer(subprocess.list2cmdline(argv))
+        # cmd.exe reads the rest of its line as typed, so the line is not quoted again.
+        line=subprocess.list2cmdline(argv[:-1])+' "'+argv[-1]+'"' if argv[0].lower().endswith("cmd.exe") else subprocess.list2cmdline(argv)
+        command=c.create_unicode_buffer(line)
         with open(os.devnull,"rb") as inp, (folder/"output").open("xb") as out:
             handles=(P*2)(*[msvcrt.get_osfhandle(f.fileno()) for f in (inp,out)])
             startup.stdin, startup.stdout, startup.stderr=handles[0],handles[1],handles[1]
@@ -242,7 +269,7 @@ def verify(home,files,command,stop,custom=(),approve=None,repair=None,*,
         if not approve:
             raise PermissionError("Package download approval required")
         approve(summary(plan))
-    with tempfile.TemporaryDirectory(dir=home,prefix="staged-") as directory, identity() as sid:
+    with tempfile.TemporaryDirectory(dir=home,prefix="staged-",ignore_cleanup_errors=True) as directory, identity() as sid:
         folder=Path(directory)
         prepare(folder,sid)
         work=folder/"work"

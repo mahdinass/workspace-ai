@@ -337,6 +337,10 @@ def validate_plan(payload,goal=False,reused=()):
             t=Task.model_validate(x)
         except ValidationError as exc:
             raise schema_error(exc,i) from None
+        if goal and t.require_verified_inputs:
+            # Only runs with fixed evidence files can verify a step alone. A goal has none, so such a step would wait forever.
+            # Its changes pass the host's checks, and a reviewer judges the end result.
+            t=t.model_copy(update=dict(require_verified_inputs=False))
         path=f"$.tasks[{i}]"
         if t.id in deps or t.id in ("planning","verification","coordinator"):
             raise Fault("identity","invalid_task_identity","Use unique nonreserved IDs",path+".id",retry=True)

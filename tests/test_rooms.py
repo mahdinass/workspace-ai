@@ -24,7 +24,7 @@ def room(tmp_path,monkeypatch):
         quota=dict(codex=80,claude=80,agy=80)
         script=staticmethod(lambda me,prompt,number:f"{me} says something new, number {number}.")
     d=Desk()
-    d.prompts,d.quota=[],dict(Desk.quota)
+    d.prompts,d.quota,d.opens=[],dict(Desk.quota),True
     def status(provider,*,binding=False):
         return dict(account="fixture-"+provider,version="test",signed_in=True,models=MODELS[provider],
                     efforts={},quota=(d.quota[provider],time.time()+3600))
@@ -32,11 +32,19 @@ def room(tmp_path,monkeypatch):
         assert self.authorize(self.req,self.session)
         prompt=json.loads(data)
         if not self.req.task.startswith("room-"):
-            return FixturePolicy(tmp_path).transport(self.req)(args,data,event)
+            # The shared fixture answers like Gemini. The others report the same answer in their own form.
+            def translated(raw):
+                result=json.loads(raw)["result"]
+                for frame in ([dict(type="result",result=result["response"],usage=result["usage"])] if self.req.provider=="claude" else
+                              [dict(type="item.completed",item=dict(type="agent_message",text=result["response"])),dict(type="turn.completed",usage=result["usage"])]):
+                    event(json.dumps(frame).encode())
+            return FixturePolicy(tmp_path).transport(self.req)(args,data,event if self.req.provider=="agy" else translated)
         d.prompts.append((self.req,prompt,self.web))
         answer=d.script(NAMES[self.req.provider],prompt,len(d.prompts))
         if isinstance(answer,Exception):
             raise answer
+        if self.req.provider=="agy" and self.images and d.opens:
+            event(json.dumps(dict(event="step_update",step_update=dict(state="DONE",tool_name="read_file",tool_info=dict(parameters=dict(path="C:/view/picture-01.png"))))).encode())
         usage=dict(input_tokens=10,output_tokens=5)
         for frame in ([dict(type="result",result=answer,usage=usage)] if self.req.provider=="claude" else
                       [dict(event="result",result=dict(status="SUCCESS",response=answer,usage=usage))] if self.req.provider=="agy" else
@@ -59,7 +67,7 @@ def room(tmp_path,monkeypatch):
         routes=[r for p in MODELS for r in call("operator_discover",provider=p)["suggestions"]]
         draft=call("operator_prepare",routes=routes,sensitivity="public",adaptive=True,project_files=True,open_web=True,recall_answers=True)
         call("operator_unlock",token=draft["token"],approved=True)
-        d.ctl,d.call,d.client=ctl,call,client
+        d.ctl,d.call,d.client,d.patch=ctl,call,client,monkeypatch.setattr
         d.cid=call("new_conversation",title="Ideas")["id"]
         d.say=lambda message="",code=200,**kw:call("room",code,conversation=d.cid,message=message,**kw).get("run")
         d.view=lambda:client.get(f"/workspace?pid=fixture-demo&cid={d.cid}").json()
@@ -589,3 +597,15 @@ def test_only_missing_public_pages_count_as_broken(monkeypatch):
     monkeypatch.undo()
     for private in ("http://127.0.0.1/","http://192.168.1.1/","ftp://a.example/","https://user@a.example/","https://127.0.0.1:8765/x"):
         assert links.look(private)[0]=="unknown"
+
+
+def test_a_tool_outside_the_system_stops_everything_and_the_chat_says_why(room):
+    def foreign(self,args,data,event):
+        frame=dict(type="item.completed",item=dict(type="mcp_tool_call",status="completed"))
+        event(json.dumps(frame).encode())
+        return 0
+    room.patch(providers.Transport,"__call__",foreign)
+    run=room.say("Hello")
+    assert "cancelled" in wait(room.ctl,run)
+    said=" ".join(m["text"] for m in room.messages())
+    assert "had not given it" in said and "subscription" not in said

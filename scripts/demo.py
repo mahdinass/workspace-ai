@@ -9,8 +9,8 @@ from pathlib import Path
 HERE=Path(__file__).resolve().parent
 sys.path[:0]=[str(HERE),str(HERE.parent/"src"),str(HERE.parent/"tests")]
 from start import serve
-from workspace_ai import console, intelligence, providers
-from workspace_ai.control import Controller
+from workspace_ai import apps, console, intelligence, providers, skills, vault
+from workspace_ai.control import Controller, Runtime
 from test_workspace import FixturePolicy, prepare
 
 MODELS=["gemini-neon-fixture","gemini-flash-fixture","gemini-fixture-medium"]
@@ -55,6 +55,9 @@ def main():
         providers.inspect_provider=account
         providers.absolute=native
         providers.Transport.__call__=scripted(root)
+        # The visitor's own skills, apps and keys stay out of the demo. The scripted agents ask for changes in text.
+        Runtime.own_tools=False
+        skills.PLACES,apps.LINES,vault.HOME=(),{name:native for name in apps.SERVICES},root/"keys"
         key=secrets.token_urlsafe(18)
         app=console.application(key,controller,operator_reader=account,provider_reader=intelligence.blank)
         app.state.offline_fixture=True

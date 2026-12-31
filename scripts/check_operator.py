@@ -15,6 +15,7 @@ HERE=Path(__file__).resolve().parent
 sys.path[:0]=[str(HERE.parent/'src'),str(HERE.parent/'tests')]
 from workspace_ai import claude_metadata as metadata, console, intelligence, providers
 from workspace_ai.control import Controller, Runtime
+Runtime.own_tools=False      # The scripted agents send requests, as on a computer without the sandbox.
 from test_workspace import FixturePolicy, prepare
 from test_claude_metadata import HAIKU, OPUS, SONNET, frames, limits
 
@@ -147,7 +148,7 @@ def main():
             return intelligence.claude_report(status(name,binding=True)) if claude and name=='claude' else intelligence.blank(name)
         app=console.application(key,ctl,operator_reader=status,provider_reader=display)
         app.state.offline_fixture=True
-        server=uvicorn.Server(uvicorn.Config(app,host='127.0.0.1',port=console.PORT,log_level='error',access_log=False))
+        server=uvicorn.Server(uvicorn.Config(app,host='127.0.0.1',port=console.PORT,log_level='error',access_log=False,timeout_keep_alive=3600))
         with socket.socket() as listener:
             listener.bind(('127.0.0.1',console.PORT));listener.listen()
             thread=threading.Thread(target=server.run,kwargs={'sockets':[listener]},daemon=True);thread.start()

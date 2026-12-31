@@ -183,12 +183,13 @@ def changes(rt,task,details,proven,repair):
     return answer
 
 
-def packages(rt,task,plan):
+def packages(rt,task,plan,had=()):
     answer=ask(rt,"decision","Decide whether these packages may be downloaded for a sealed copy of the project.",1,
         'Only JSON {"decision":"approve|decline","reason":"one plain sentence for the owner"}. You act for the owner. The host downloads only '
         "checksum-verified files from PyPI or npm and the copy has no internet. Approve well-known public packages that this goal can use. Decline a "
-        "name that looks misspelled, private or unrelated to the goal.",
-        dict(proposal=dict(python=plan["python"],npm=plan["npm"],commands=plan["commands"])),verdict(("approve","decline")))
+        "name that looks misspelled, private or unrelated to the goal. already_in_project lists packages that the project itself asked for before this "
+        "goal. Its existing tests need them, so do not decline them only because this goal does not use them.",
+        dict(already_in_project=list(had),proposal=dict(python=plan["python"],npm=plan["npm"],commands=plan["commands"])),verdict(("approve","decline")))
     if answer:
         rt.log("decision_made",dict(kind="package_download",by="orchestrator",task=task,packages=plan["python"]+plan["npm"],**answer))
     return answer

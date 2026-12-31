@@ -1,5 +1,6 @@
 """Walk through a discussion in a local browser. Accounts, models and replies are scripted."""
 import json
+import os
 import secrets
 import socket
 import subprocess
@@ -13,7 +14,7 @@ import uvicorn
 
 HERE=Path(__file__).resolve().parent
 sys.path[:0]=[str(HERE.parent/"src"),str(HERE.parent/"tests")]
-from workspace_ai import console, intelligence, links, package_fetch, providers, scan
+from workspace_ai import apps, skills, console, intelligence, links, package_fetch, providers, scan
 from workspace_ai.control import Controller
 from test_rooms import MODELS, NAMES, SERVER, use
 from test_scan import NASTY, pypi, wheel
@@ -100,20 +101,35 @@ def main():
         providers.inspect_provider=status
         providers.Transport.__call__=transport
         providers.absolute=prohibited
+        skills.PLACES=((".claude/skills","claude"),)
+        for name,does in (("field-notes","Write short notes in the field"),("brainstorming","Ask the owner first")):
+            place=root/"me/.claude/skills"/name
+            place.mkdir(parents=True)
+            (place/"SKILL.md").write_text(f"---\nname: {name}\ndescription: {does}\n---\nKeep it short.")
+        skills.installed.__globals__["os"]=type("Os",(),dict(environ=dict(USERPROFILE=str(root/"me")),walk=staticmethod(os.walk)))
+        class Account:
+            def __init__(self,name):
+                self.name=name
+            def apps(self):
+                return {self.name:dict(name=self.name,tools=dict(search=dict(description="Search",schema={},reads=True)))}
+            def close(self):
+                pass
+        apps.LINES=dict(codex=lambda *a:Account("Gmail"),claude=lambda *a:Account("Notion"))
         scan.known=lambda packages:{}
         scan.virus=lambda folder:None
+        package_fetch.HOME=Path(directory)/"downloads"
         links.look=lambda url:("gone" if url.endswith("gone") else "opens",url)
         package_fetch.download=pypi("field-forms",wheel("field-forms",{"field_forms.py":NASTY},"field-forms = field_forms:main")).__getitem__
         key=secrets.token_urlsafe(32)
         app=console.application(key,ctl,operator_reader=status,provider_reader=intelligence.blank)
         app.state.offline_fixture=True
-        server=uvicorn.Server(uvicorn.Config(app,host="127.0.0.1",port=console.PORT,log_level="error",access_log=False))
+        server=uvicorn.Server(uvicorn.Config(app,host="127.0.0.1",port=console.PORT,log_level="error",access_log=False,timeout_keep_alive=3600))
         with socket.socket() as listener:
             listener.bind(("127.0.0.1",console.PORT));listener.listen()
             thread=threading.Thread(target=server.run,kwargs={"sockets":[listener]},daemon=True);thread.start()
             try:
                 subprocess.run([r"C:\Program Files\nodejs\node.exe",HERE/"check_rooms.cjs"],cwd=Path(sys.executable).parents[2]/"browser",
-                               input=json.dumps(dict(key=key,plugin=f'"{sys.executable}" "{server_file}"')).encode(),check=True,timeout=120)
+                               input=json.dumps(dict(key=key,plugin=f'"{sys.executable}" "{server_file}"')).encode(),check=True,timeout=200)
                 assert not ctl.active and not ctl.store.ledger.pending()
             finally:
                 app.state.operator.lock();server.should_exit=True;thread.join(10)

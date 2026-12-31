@@ -3,6 +3,7 @@ import asyncio
 import base64
 import json
 import threading
+from pathlib import Path
 import time
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
@@ -350,28 +351,49 @@ def test_images_use_the_same_tool_free_call():
     from workspace_ai.adapters import arguments
     raw=base64.b64decode(PIXEL)
     model={"claude":"claude-sonnet-5-6","codex":"gpt-fixture"}
-    def framed(p,image):
+    def framed(p,images):
         r=req(p);r.model=model[p]
-        return providers.frame(p,arguments(r),b"{}",None,image)
-    plain,_=framed("claude",None)
-    args,data=framed("claude",raw)
+        return providers.frame(p,arguments(r),b"{}",None,images)
+    plain,_=framed("claude",())
+    args,data=framed("claude",[("image/png",raw)])
     assert [a for a in args if a not in ("--input-format","stream-json")]==[a for a in plain if a!="stream-json"]
     assert args[args.index("--tools")+1]==""
     text,image=json.loads(data)["message"]["content"]
     assert text["text"]=="{}" and image["source"]["data"]==PIXEL
-    args,data=framed("codex","C:/view/observation.png")
+    args,data=framed("codex",["C:/view/observation.png"])
     assert args[:3]==["exec","--image","C:/view/observation.png"] and args[3].startswith("-") and args[-1]=="-"
     assert "shell_tool" in args and 'web_search="disabled"' in args and data==b"{}"
 
 
-def test_image_is_refused_for_an_unreviewed_provider(monkeypatch,tmp_path):
+@pytest.mark.parametrize("provider",["agy","codex"])
+def test_pictures_wait_in_a_private_folder_that_disappears(monkeypatch,tmp_path,provider):
+    monkeypatch.setattr(providers,"STATE",tmp_path)
     monkeypatch.setattr(providers,"absolute",lambda p:tmp_path/"x.exe")
     monkeypatch.setattr(providers,"probe",lambda *a:{"signed_in":True})
-    monkeypatch.setattr(providers,"run",lambda *a,**k:pytest.fail("launched"))
-    t=providers.Transport(SimpleNamespace(provider="agy",model="gemini-x"),tmp_path,lambda *a:True,threading.Event(),5)
-    t.image=b"x"
-    with pytest.raises(PermissionError):
-        t(["-p"],b"{}",None)
+    seen=[]
+    def run(argv,data,cwd,*a,**k):
+        folder=next(tmp_path.glob("view-*"))
+        seen.append((argv,data.decode(),cwd,folder,sorted(p.name for p in folder.iterdir())))
+        return 0,b""
+    monkeypatch.setattr(providers,"run",run)
+    project=tmp_path/"project"
+    t=providers.Transport(SimpleNamespace(provider=provider,model="m-1"),project,lambda *a:True,threading.Event(),5)
+    t.images=[("image/png",b"one"),("image/jpeg",b"two")]
+    assert t(["-p"] if provider=="agy" else ["exec","-"],b"{}",None)==0
+    argv,data,cwd,folder,names=seen[0]
+    assert names==["picture-01.png","picture-02.jpg"] and not folder.exists()
+    if provider=="codex":
+        assert cwd==project and argv[argv.index("--image")+1:][:2]==[str(folder/n) for n in names]
+        return
+    # Gemini may read this one folder and nothing else of the computer.
+    rules=json.loads(argv[argv.index("--settings")+1])["permissions"]
+    assert Path(cwd)==folder and rules["allow"]==[f"read_file({folder.as_posix()})"]
+    assert {"write_file(*)","command(*)","mcp(*)","read_url(*)"}<=set(rules["deny"]) and "read_file(*)" not in rules["deny"]
+    assert all(str(folder/n) in json.loads(data)["message"]["content"] for n in names)
+    t.images=[]
+    monkeypatch.setattr(providers,"run",lambda argv,*a,**k:(seen.append(argv),(0,b""))[1])
+    t(["-p"],b"{}",None)
+    assert "read_file(*)" in json.loads(seen[1][seen[1].index("--settings")+1])["permissions"]["deny"]
 
 
 @pytest.mark.parametrize("text,blocked",[

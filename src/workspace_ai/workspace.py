@@ -1,18 +1,22 @@
 """Project-scoped conversation index and routing choices in the existing ledger."""
 import json
 import base64
+import re
 import time
 import uuid
+from pathlib import Path
 
-from . import reliability, performance, strategy, capabilities, routing
+from . import documents, reliability, performance, strategy, capabilities, routing
 from .broker import resolve
-from .config import Manifest, checked_path
+from .config import Manifest, checked_path, patiently
 from .tools import lease
 
 ROLES = ("coordinator", "planner", "research", "worker", "synthesis", "reviewer")
 DEFAULT_ROUTING = {"mode":"adaptive","roles":{}}
 FIGURES={".png":"image/png",".jpg":"image/jpeg",".jpeg":"image/jpeg",".webp":"image/webp"}
-METADATA_ONLY={".pdf",".docx",".xlsx",".pptx",".parquet",".npy",".npz",".tif",".tiff",".svg"}
+METADATA_ONLY={".pdf",".docx",".xlsx",".pptx",".parquet",".npy",".npz",".tif",".tiff",".svg",".gif",".bmp"}
+INBOX="attachments"     # Files the owner adds in the chat are copied here, inside the project.
+TEXT={".txt",".csv",".md",".py",".json",".yaml",".toml"}
 
 
 def setup(db):
@@ -190,14 +194,20 @@ def project_view(store, m, candidates):
         templates=strategy.library(db,m,recommended,config["template"])
         comparisons=strategy.benchmark(db,pid)
         lessons=strategy.repair_lessons(db,pid)
-        from . import plugins
-        connected=[dict(name=p["name"],tools=list(p["tools"]),by=p.get("by"),source=p.get("source")) for p in plugins.listing(db,pid)]
+        from . import plugins, sites
+        signed=[s["host"] for s in sites.listing(db,pid)]
+        from . import apps, skills
+        instructions=skills.saved(db,"instructions","")
+        everything=plugins.listing(db,pid)
+        connected=[dict(name=p["name"],tools=list(p["tools"]),by=p.get("by"),source=p.get("source"),access="signin" if p.get("signin") else "key" if p.get("vault") else None) for p in everything if not p.get("app")]
+        used_apps=[p["name"] for p in everything if p.get("app")]
+        apps_auto=apps.settings(db,pid)["auto"]
         speed=[v for v, in db.execute("""SELECT elapsed FROM calls JOIN runs ON calls.run=runs.id
             WHERE project=? AND outcome='returned' AND elapsed>0 ORDER BY calls.rowid DESC LIMIT 50""",(pid,))]
         speed.sort()
         duration=[speed[len(speed)//4],speed[3*len(speed)//4]] if len(speed)>=4 else None
     return dict(manifest=m.model_dump(), conversations=conversations, runs=runs, remembered=remembered, routing=route,registry=registry,
-                strategy=config,templates=templates,recommended=recommended,comparisons=comparisons,duration=duration,lessons=lessons,plugins=connected,
+                strategy=config,templates=templates,recommended=recommended,comparisons=comparisons,duration=duration,lessons=lessons,plugins=connected,sites=signed,apps=used_apps,apps_auto=apps_auto,instructions=instructions,
                 candidates=[c.model_dump() for c in candidates], learning=history, legacy=legacy(store,pid))
 
 
@@ -224,7 +234,7 @@ def revise(store, root, expected, objectives, constraints, autonomy):
             temporary=checked_path(folder,"PROJECT.yaml."+uuid.uuid4().hex+".tmp")
             with temporary.open("x",encoding="utf-8") as stream:
                 stream.write(revised.model_dump_json(indent=2))
-            temporary.replace(path)
+            patiently(lambda: temporary.replace(path))
             strategy.reset_plan(db,pid)
     return revised.model_dump()
 
@@ -239,6 +249,11 @@ def files(store, m, folder, rid=None):
         for item in report["artifacts"]:
             if isinstance(item,dict) and isinstance(item.get("path"),str):
                 entries[item["path"]]=item
+    try:
+        for file in sorted(checked_path(folder,INBOX).iterdir())[:200]:
+            entries.setdefault(f"{INBOX}/{file.name}",{"path":f"{INBOX}/{file.name}","kind":"attached"})
+    except (OSError,ValueError):
+        pass
     visible=[]
     for path,item in entries.items():
         try:
@@ -280,12 +295,15 @@ def artifact_info(m,folder,path):
     target=artifact_path(m,folder,path)
     suffix=target.suffix.lower()
     return dict(path=path,bytes=target.stat().st_size,format=suffix,
-                attachable=suffix not in FIGURES.keys() | METADATA_ONLY)
+                attachable=documents.readable(path) or suffix not in FIGURES.keys() | METADATA_ONLY)
 
 
 def artifact_preview(m,folder,path):
     info=artifact_info(m,folder,path)
-    if info["attachable"]:
+    if info["format"] in documents.DOCUMENTS:
+        text=documents.load(artifact_path(m,folder,path),pictures=False)[0]
+        return dict(**info,text=reliability.guard_secrets(text[:200000]),limited=False)
+    if info["attachable"] and not documents.readable(path):
         return read_file(m,folder,path)
     mime=FIGURES.get(info["format"])
     if not mime or info["bytes"]>2*1024*1024:
@@ -299,6 +317,72 @@ def artifact_preview(m,folder,path):
     if not matches or len(data)>2*1024*1024:
         raise ValueError("Invalid or oversized image artifact")
     return dict(**info,mime=mime,image=base64.b64encode(data).decode("ascii"),limited=False)
+
+
+def attach(m,folder,paths,room):
+    """What agents get from attached files: the text that fits and the number of pictures. Shorter files fit first."""
+    found=[]
+    for path in paths:
+        if documents.readable(path):
+            text,pictures=documents.load(artifact_path(m,folder,path),pictures=False)
+        else:
+            target=readable_file(m,folder,path)
+            if target.stat().st_size>2*2**20:
+                raise documents.Unreadable("Use text files of up to 2 MB.")
+            text,pictures=target.read_bytes().decode("utf-8"),[]
+        found.append(dict(path=path,text=reliability.guard_secrets(text),pictures=len(pictures),limited=False))
+    for index,item in enumerate(sorted(found,key=lambda f:len(f["text"]))):
+        share,size=room//(len(found)-index),len(item["text"])
+        if size>share:
+            item.update(text=item["text"][:share]+f"\n\n[Cut here by the host. These are the first {share} of {size} characters.]",limited=True)
+        room-=min(size,share)
+    return found
+
+
+def pictures(m,folder,paths):
+    """The pictures in these files, each with a label that says where it is from."""
+    rows=[]
+    for path in dict.fromkeys(paths):
+        try:
+            found=documents.load(artifact_path(m,folder,path))[1]
+        except (OSError,ValueError):
+            continue        # Moved or changed since it was attached. Its text is already on record.
+        alone=Path(path).suffix.lower() in documents.PICTURES
+        rows+=[(path if alone else f"{path}, picture {i}",data) for i,(_,data) in enumerate(found,1)]
+    return documents.viewable(rows)
+
+
+def receive(m,folder,name,data):
+    """Copy a file the owner chose into the project. Nothing that exists is replaced."""
+    name=" ".join(re.sub(r'[<>:"/\\|?*\x00-\x1f]'," ",name).split()).strip(". ")[-120:]
+    kind=Path(name).suffix.lower()
+    if not documents.readable(name) and kind not in TEXT:
+        raise documents.Unreadable("This kind of file cannot be read yet. Use PDF, Word (.docx), a picture or a text file.")
+    if not data or len(data)>documents.FILE_BYTES:
+        raise documents.Unreadable(f"Use files of up to {documents.FILE_BYTES//2**20} MB that are not empty.")
+    if kind in documents.PICTURES and not documents.viewable([(name,data)]):
+        raise documents.Unreadable("This picture could not be opened.")
+    if not any(checked_path(folder,INBOX).is_relative_to(checked_path(folder,p)) for p in m.permissions.readable_paths):
+        raise PermissionError("The project does not allow reading this folder")
+    place=checked_path(folder,INBOX)
+    place.mkdir(exist_ok=True)
+    stem=Path(name).stem
+    for number in range(1,1000):
+        path=f"{INBOX}/{stem}{f' ({number})' if number>1 else ''}{kind}"
+        target=checked_path(folder,path)
+        if target.exists():
+            if target.is_file() and target.stat().st_size==len(data) and target.read_bytes()==data:
+                break
+            continue
+        with target.open("xb") as stream:
+            stream.write(data)
+        try:
+            attach(m,folder,[path],1000)
+        except Exception:
+            target.unlink()     # Only the copy made a moment ago.
+            raise
+        break
+    return artifact_info(m,folder,path)
 
 
 def read_file(m, folder, path, maximum=16000):

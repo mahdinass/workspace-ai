@@ -7,7 +7,7 @@ import re
 import tempfile
 import uuid
 
-from .config import checked_path
+from .config import checked_path, patiently
 from .reliability import guard_secrets
 from .broker import ChangesRequested
 from . import auto
@@ -199,7 +199,7 @@ def replace(path,old,new):
         if old is None:
             temp.rename(path)  # Windows refuses an existing destination.
         else:
-            temp.replace(path)
+            patiently(lambda: temp.replace(path))
     finally:
         temp.unlink(missing_ok=True)
 
@@ -251,19 +251,32 @@ def drafted(rt,edits,base,view,repair):
     return staged
 
 
+def listed(base):
+    """Packages that the project's own list has before this change."""
+    from .project_plan import detect,summary
+    try:
+        plan=summary(detect({k:v for k,v in base.items() if v is not None},(),"check"))
+    except (ValueError,KeyError,TypeError,AttributeError):
+        return set()
+    return {*plan["python"],*plan["npm"]}
+
+
 def approve_packages(rt,task,base):
     m=rt.m
     def approve(plan):
         wanted=plan["python"]+plan["npm"]
         if not set(wanted)<=auto.cleared(rt):
             free=getattr(rt,"full",False)
-            answer=auto.packages(rt,task,plan) if getattr(rt,"auto",False) and not free else None
+            had=listed(base)
+            # The project asked for these before the change, so there is nothing to judge. The download is still scanned.
+            own=getattr(rt,"auto",False) and set(wanted)<=had
+            answer=auto.packages(rt,task,plan,[p for p in wanted if p in had]) if getattr(rt,"auto",False) and not free and not own else None
             if answer and answer["decision"]!="approve":
                 raise Refused("The orchestrator declined these packages. "+answer["reason"][:150])
-            if not answer and not free:
+            if not answer and not free and not own:
                 rt.policy.decisions.request(dict(kind="package_download",project=m.project.id,run=rt.rid,
                                                  task=task,**plan),rt.stop,rt.patience())
-            rt.log("packages_approved",dict(task=task,packages=wanted,by="scan" if free else "orchestrator" if answer else "owner"))
+            rt.log("packages_approved",dict(task=task,packages=wanted,by="scan" if free else "project" if own else "orchestrator" if answer else "owner"))
         rt.stop.gate()
         if not rt.policy.candidates(m) or snapshot(rt.policy.folder(m),m)!=base:
             raise PermissionError("Release or project changed")

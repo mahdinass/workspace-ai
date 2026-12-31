@@ -36,7 +36,7 @@ def main():
         app.state.offline_fixture=True
         app.state.database_status=lambda:"Offline fixture · local memory fixture"
         server=uvicorn.Server(uvicorn.Config(app,host="127.0.0.1",port=console.PORT,
-            log_level="error",access_log=False,proxy_headers=False,timeout_keep_alive=0))
+            log_level="error",access_log=False,proxy_headers=False,timeout_keep_alive=3600))
         with socket.socket() as listener:
             listener.bind(("127.0.0.1",console.PORT));listener.listen()
             thread=threading.Thread(target=server.run,kwargs={"sockets":[listener]},daemon=True);thread.start()

@@ -18,7 +18,7 @@ from .memory import Memory
 from .resources import sample
 from .context import MemoryItem
 from .providers import ROOT,STATE,inspect_provider
-from . import workspace, intelligence, strategy, rooms, plugins
+from . import documents, workspace, intelligence, strategy, rooms, plugins, sites, native, apps, skills
 from .dashboard_authority import DashboardAuthority, ReviewError
 
 
@@ -26,6 +26,7 @@ def attach(app,authorize,controller=None,*,provider_reader=None,operator_reader=
     ctl=controller or Controller(Store())
     store=ctl.store
     rooms.tidy(store)
+    native.tidy(store.home)
     app.state.controller=ctl
     checked={}      # Plugins the owner has just looked at. Only these can be added.
     operator=DashboardAuthority(ctl,ROOT,operator_reader)
@@ -151,6 +152,28 @@ def attach(app,authorize,controller=None,*,provider_reader=None,operator_reader=
         except Exception:
             raise HTTPException(409,"Operation blocked. Check local dependencies and state.") from None
 
+    @app.post("/attach")
+    async def attach(request: Request,project_id:str,name:str):
+        """A file from this computer, copied into the project."""
+        authorize(request)
+        size=request.headers.get("content-length","")
+        if not size.isdigit() or int(size)>documents.FILE_BYTES:
+            raise HTTPException(413,f"Use files of up to {documents.FILE_BYTES//2**20} MB.")
+        try:
+            m=project(project_id)
+            data=await request.body()
+            return await asyncio.to_thread(workspace.receive,m,checked_path(ROOT/"Projects",m.project.id),name,data)
+        except documents.Unreadable as exc:
+            raise HTTPException(422,str(exc)) from None
+        except SensitiveContent:
+            raise HTTPException(422,"This file looks like it contains a password or key. Remove it and add the file again.") from None
+        except UnicodeDecodeError:
+            raise HTTPException(422,"This file is not plain text. Save it as UTF-8 text.") from None
+        except (PermissionError,KeyError):
+            raise HTTPException(403,"This file cannot be added. Its name or the project settings do not allow it.") from None
+        except (OSError,ValueError):
+            raise HTTPException(422,"This file could not be added.") from None
+
     def act(b):
         op=b["op"]
         if op=="create":
@@ -254,7 +277,10 @@ def attach(app,authorize,controller=None,*,provider_reader=None,operator_reader=
                 workspace.use_brief(db,b["conversation"],b["use"])
             return dict(use=b["use"])
         if op=="plugin_check":
-            found=plugins.check(plugins.Place(ctl.policy.folder(m),m),b["name"],b["start"])
+            try:
+                found=plugins.check(plugins.Place(ctl.policy.folder(m),m),b["name"],b["start"],keys=b.get("keys",[]),signin=b.get("signin") is True)
+            except plugins.NeedsOwner as exc:
+                return dict(needs=str(exc),signin=b["start"].strip().lower().startswith("http") and not b.get("keys"))
             token=secrets.token_urlsafe(16)
             for _,unused in checked.values():
                 plugins.forget(unused)
@@ -268,6 +294,28 @@ def attach(app,authorize,controller=None,*,provider_reader=None,operator_reader=
             result=plugins.add(store,pid,found,b["tools"])
             checked.clear()
             return result
+        if op=="skill_list":
+            return dict(skills=skills.choices(store))
+        if op=="skill_switch":
+            return skills.switch(store,b["name"],b["on"])
+        if op=="instructions":
+            return skills.set_wishes(store,b["text"])
+        if op=="app_list":
+            return apps.choices(store,m.project.id)
+        if op=="app_auto":
+            if b.get("on") is True and b.get("approved") is not True or not isinstance(b.get("on"),bool):
+                raise PermissionError
+            return apps.set_auto(store,m.project.id,b["on"])
+        if op=="app_switch":
+            if b.get("on") is True and b.get("approved") is not True or not isinstance(b.get("on"),bool):
+                raise PermissionError
+            return apps.switch(store,m.project.id,b["key"],b["on"])
+        if op=="site_add":
+            if b.get("approved") is not True:
+                raise PermissionError
+            return sites.sign_in(store,m.project.id,b["address"])
+        if op=="site_remove":
+            return sites.remove(store,m.project.id,b["host"])
         if op=="plugin_remove":
             return plugins.remove(store,m.project.id,b["name"])
         if op=="start":
@@ -299,18 +347,16 @@ def attach(app,authorize,controller=None,*,provider_reader=None,operator_reader=
                 history=store.transcript(m.project.id) if not cid else [
                     dict(role=x["role"],text=x["text"][:600]) for x in workspace.conversation(store,m.project.id,cid)["messages"]
                     if x["status"]=="answered"][-6:]
-                attachments=b.get("attachments",[])
+                attachments,files=b.get("attachments",[]),[]
                 if not isinstance(attachments,list) or len(attachments)>3:
                     raise ValueError
                 if attachments:
                     folder=ctl.policy.folder(m)
                     if b.get("artifact_run") and store.run(b["artifact_run"])[0].project.id!=m.project.id:
                         raise PermissionError
-                    for path in attachments:
-                        item=workspace.read_file(m,folder,path,4000)
-                        if item["limited"]:
-                            raise ValueError("Attachment exceeds bounded context")
-                        history.append(dict(role="attachment",**item))
+                    from .goals import ATTACHED_CHARS, attached
+                    files=attached(m,folder,attachments,min(ATTACHED_CHARS,m.execution.context_chars//4))
+                    history.extend(dict(role="attachment",path=f["path"],text=f["text"]) for f in files)
                 rid=uuid.uuid4().hex
                 with store.ledger.transaction() as db:
                     workspace.setup(db)
@@ -330,6 +376,9 @@ def attach(app,authorize,controller=None,*,provider_reader=None,operator_reader=
                 ctl.active[rid]=stop
             try:
                 rt=Runtime(store,ctl.policy,rid,m,stop)
+                rt.files=files
+                if rt.labels():
+                    history.append(dict(role="attached_pictures",**rt.labels()))
                 task=Task(id="coordinator",role="coordinator",objective=text,capability="general")
                 store.event(rid,"operator",text)
                 governor=Governor(store.ledger,ctl.policy.limits)

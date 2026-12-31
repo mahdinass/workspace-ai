@@ -18,10 +18,26 @@ fs.mkdirSync(shots,{recursive:true});
   await page.click('#more>summary');await page.locator('[data-view="settings"]').click();
   await page.getByRole('button',{name:'Add plugin'}).click();await connect.locator('input').nth(0).fill('Tides');await connect.locator('input').nth(1).fill('no-such-program-here');
   await connect.getByRole('button',{name:'Look at its tools'}).click();await page.getByText('The plugin did not answer').waitFor();
+  // A key is typed into a hidden field, and a refused key is explained.
+  await connect.getByText('This plugin needs a key',{exact:true}).click();assert.equal(await connect.getByLabel('The key',{exact:true}).getAttribute('type'),'password');
+  await connect.getByLabel('Name of the key').fill('not a name');await connect.getByLabel('The key',{exact:true}).fill('fixture');await connect.getByRole('button',{name:'Look at its tools'}).click();
+  await page.getByText('Type the name of the key').waitFor();await shot('12a-plugin-key');await connect.getByLabel('Name of the key').fill('');await connect.getByLabel('The key',{exact:true}).fill('');
   await connect.locator('input').nth(1).fill(plugin);await connect.getByRole('button',{name:'Look at its tools'}).click();
   await connect.locator('.plugin-tool').nth(1).waitFor();assert.deepEqual(await connect.locator('.plugin-tool input').evaluateAll(all=>all.map(x=>x.checked)),[true,false]);await shot('12-plugin-tools');
   await connect.getByRole('button',{name:'Add plugin'}).click();await connect.waitFor({state:'hidden'});
   await page.locator('.plugin-list').getByText('1 tool: tides').waitFor();await shot('13-settings');
+  // Instructions, skills and connected apps each have a card. Every app starts off.
+  const choice=page.locator('#choice-dialog'),picks=choice.locator('.plugin-tool'),states=()=>picks.locator('input').evaluateAll(all=>all.map(x=>x.checked));
+  await page.getByRole('button',{name:'Write them'}).click();await page.getByLabel('Your instructions').fill('Answer in simple English.');await shot('13b-instructions');await page.click('#confirm-action');
+  await page.locator('.setting').getByText('Answer in simple English.').waitFor();
+  await page.getByRole('button',{name:'Choose skills'}).click();await picks.nth(1).waitFor();assert.deepEqual(await states(),[false,true]);await shot('13c-skills');await choice.getByLabel('Close').click();
+  await page.getByRole('button',{name:'Choose apps'}).click();await picks.nth(1).waitFor();assert.deepEqual(await states(),[false,false,false]);
+  await picks.filter({hasText:'Agents switch on'}).locator('input').check();await page.locator('.setting').getByText('Agents switch on the apps they need.').waitFor({state:'attached'});await picks.filter({hasText:'Agents switch on'}).locator('input').uncheck();
+  await picks.filter({hasText:'Gmail'}).locator('input').check();await shot('13d-apps');await choice.getByLabel('Close').click();await page.locator('.setting').getByText('Gmail in ChatGPT').waitFor();
+  await page.getByRole('button',{name:'Choose apps'}).click();await picks.nth(1).waitFor();assert.deepEqual(await states(),[false,true,false]);
+  await picks.filter({hasText:'Gmail'}).locator('input').uncheck();await choice.getByLabel('Close').click();await page.locator('.setting').getByText('All are off in this project').waitFor();await shot('13e-settings');
+  await page.getByRole('button',{name:'Sign in to a site'}).click();await page.getByText('Sign in there yourself').waitFor();await shot('13a-site');
+  await page.getByLabel('Address of the sign-in page').fill('http://127.0.0.1/');await page.click('#confirm-action');await page.getByText('Use a full https address').first().waitFor();
   await page.click('#back-chat');
   await page.locator('.mode-card').filter({hasText:'Discussion'}).click();
   await page.getByText('What should we talk about?').waitFor();
@@ -29,6 +45,18 @@ fs.mkdirSync(shots,{recursive:true});
   await shot('2-new-discussion');
   // The project brief can stay out of this chat, from the first message on.
   const brief=page.locator('#use-brief');assert.equal(await brief.isChecked(),true);await brief.uncheck();assert.equal(await brief.isChecked(),false);await shot('21-brief-off');
+  // A picture from this computer is copied into the project. A wrong kind of file is refused in plain words.
+  const files=page.locator('#attachment-files'),picture={name:'sketch.png',mimeType:'image/png',buffer:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+T9ZkAAAAASUVORK5CYII=','base64')};
+  const attachCheck=async()=>{
+    await page.click('#compose-more>summary');await page.click('#attach-file');await shot('23-attach');
+    await files.setInputFiles({name:'old.doc',mimeType:'application/msword',buffer:Buffer.from('x')});await page.locator('#attachment-error').getByText('cannot be read yet').waitFor();
+    await files.setInputFiles(picture);await page.locator('#attachment-dialog').waitFor({state:'hidden'});
+    const chip=page.locator('#attachments').getByRole('button',{name:'attachments/sketch.png'});await chip.waitFor();await shot('24-attached');await chip.click();
+    const drop=await page.evaluateHandle(()=>{const d=new DataTransfer();d.items.add(new File(['Wind ruins the audio.'],'field.md',{type:'text/markdown'}));return d});
+    await page.dispatchEvent('#composer','drop',{dataTransfer:drop});const note=page.locator('#attachments').getByRole('button',{name:'attachments/field.md'});await note.waitFor();await note.click();
+    assert.equal(await page.locator('#compose-more').getAttribute('open'),null);
+  };
+  await attachCheck();      // Works before agents are on.
   await page.fill('#message','I want an app for field notes that people really use. Ideas?');await page.press('#message','Enter');
   // One switch lets agents add plugins themselves. The screen says what that exposes.
   const approve=dialog.getByRole('button',{name:'Approve and start'}),full=dialog.getByLabel(/^Full autonomy/);
