@@ -7,8 +7,13 @@ fs.mkdirSync(shots,{recursive:true});
  const browser=await chromium.launch({channel:'msedge',headless:true,args:['--disable-background-networking']});
  const page=await browser.newPage({viewport:{width:1280,height:820},deviceScaleFactor:2}),errors=[];
  page.on('pageerror',error=>errors.push(error.message));page.setDefaultTimeout(20000);
+ // Windows alerts are recorded instead of shown.
+ await page.addInitScript(()=>{window.alerted=[];window.Notification=class{static permission='granted';constructor(title,more){window.alerted.push({title,...more});window.lastAlert=this}close(){}}});
  await page.route('**/*',route=>route.request().url().startsWith(base+'/')?route.continue():route.abort());
- const shot=async name=>{await page.waitForTimeout(400);await page.screenshot({path:path.join(shots,name+'.png')})};
+ const shot=async name=>{await page.waitForTimeout(400);
+  // Neither the page nor the chat list may slide out of place.
+  assert.deepEqual(await page.evaluate(()=>[document.scrollingElement.scrollTop,document.getElementById('app').scrollTop,document.getElementById('history').scrollLeft,document.body.scrollTop]),[0,0,0,0],name);
+  await page.screenshot({path:path.join(shots,name+'.png')})};
  const chat=page.locator('#chat-content'),said=chat.locator('.room-message:not(.room-plan)'),dialog=page.locator('#operator-dialog');
  try{
   await page.goto(base);await page.fill('#key',key);await page.click('#login');await page.locator('#app').waitFor();
@@ -114,11 +119,40 @@ fs.mkdirSync(shots,{recursive:true});
   // A second chat in the same project: a goal that begins with a discussion.
   await page.click('#new-chat');await page.getByText('What should we get done?').waitFor();
   await page.click('#compose-more>summary');await page.selectOption('#goal-mode','discuss');
+  await page.evaluate(()=>{document.hasFocus=()=>false});     // The owner looks at something else.
   await page.fill('#message','Build the field notes app');await page.press('#message','Enter');
   await chat.locator('.room-plan').waitFor({timeout:40000});await page.locator('#inspector').waitFor({timeout:20000});
   assert.equal(await page.locator('#compose-more').getAttribute('open'),null);await shot('11-goal-after-talk');
   await page.getByRole('button',{name:'Save answer'}).waitFor({timeout:40000});
-  assert.equal(await page.locator('#history button').count(),2);
-  assert.deepEqual(errors,[]);console.log('Plugin, full autonomy, discussion, helper, message options, plan and goal passed');
+  // An alert says that the goal is done, once, and leads to its chat.
+  await page.waitForFunction(()=>window.alerted.some(a=>a.title==='Goal finished'&&a.body==='Build the field notes app'),null,{timeout:10000});
+  assert.equal(await page.title(),'● Goal finished');assert.equal(await page.evaluate(()=>new Set(window.alerted.map(a=>a.tag)).size===window.alerted.length),true);
+  const row=page.locator('#history .chat-row'),name=()=>page.locator('#history .selected .chat-name').textContent();assert.equal(await row.count(),2);
+  await row.nth(1).locator('.chat-open').click();await page.evaluate(()=>{window.lastAlert.onclick();document.hasFocus=()=>true;window.dispatchEvent(new Event('focus'))});
+  await page.waitForFunction(()=>document.querySelector('#history .selected .chat-name').textContent==='Build the field notes app');assert.equal(await page.title(),'Workspace AI');
+  // Search looks inside the messages and goes to the place.
+  const search=page.locator('#chat-search');await search.fill('smallest VERSION look');await page.locator('#history .found').waitFor();assert.equal(await page.locator('#history .found').count(),1);
+  await shot('25-search');await page.locator('#history .found').click();await chat.locator('.found').getByText('What would the smallest version').waitFor();assert.equal(await search.inputValue(),'');
+  await search.fill('zebra');await page.getByText('No chat has these words.').waitFor();await search.press('Escape');await row.nth(1).waitFor();
+  // Rename, delete, undo and bring back.
+  await row.nth(1).hover();await row.nth(1).locator('.chat-more').click();await page.locator('#confirm-dialog').getByLabel('Name').fill('Field notes app');await shot('26-chat-options');
+  await page.click('#confirm-action');await page.waitForFunction(()=>document.querySelector('#history .selected .chat-name').textContent==='Field notes app');
+  const drop=async()=>{await row.nth(1).hover();await row.nth(1).locator('.chat-more').click();await page.getByRole('button',{name:'Delete chat'}).click();await page.locator('#notice').getByText('is deleted').waitFor();assert.equal(await row.count(),1)};
+  await drop();await shot('27-deleted');await page.locator('#notice').getByRole('button',{name:'Undo'}).click();await row.nth(1).waitFor();assert.equal(await name(),'Field notes app');
+  await drop();await page.click('#more>summary');await page.locator('[data-view="settings"]').click();await page.locator('#more-settings>summary').click();await page.click('#deleted-chats');
+  await choice.getByRole('button',{name:'Bring back'}).click();await row.nth(1).waitFor({state:'attached'});await choice.getByLabel('Close').click();
+  // A schedule from the message box. Settings shows, changes, pauses and removes it.
+  await page.click('#back-chat');await page.fill('#message','Look for new papers about field notes');await page.click('#compose-more>summary');await page.click('#plan-ahead');
+  const plan=page.locator('#confirm-dialog');assert.equal(await plan.getByLabel('What should happen').inputValue(),'Look for new papers about field notes');await shot('28-schedule');
+  await page.click('#confirm-action');await page.locator('#notice').getByText('Every Monday at 08:00').waitFor();assert.equal(await page.inputValue('#message'),'');
+  await page.click('#more>summary');await page.locator('[data-view="settings"]').click();const planned=page.locator('.setting').filter({hasText:'Scheduled goals'});
+  await planned.getByText(/Every Monday at 08:00\. Next: /).waitFor();await planned.scrollIntoViewIfNeeded();await shot('29-schedules');
+  await planned.getByRole('button',{name:'Change'}).click();await plan.getByLabel('How often').selectOption('month');await plan.getByLabel(/^Day/).selectOption('15');await plan.getByLabel('What should happen').fill(' ');
+  await page.click('#confirm-action');await page.locator('#notice').getByText('Say what should be done').waitFor();assert.equal(await plan.getByLabel(/^Day/).inputValue(),'15');
+  await plan.getByLabel('What should happen').fill('Sum up the week');await page.click('#confirm-action');await planned.getByText(/Day 15 of every month at 08:00/).waitFor();
+  await planned.getByRole('button',{name:'Pause'}).click();await planned.getByText('Paused.').waitFor();await planned.getByRole('button',{name:'Remove'}).click();await page.click('#confirm-action');await planned.locator('li').waitFor({state:'detached'});
+  const bell=page.locator('.setting').filter({hasText:'Alerts'});await bell.getByRole('button',{name:'Turn off'}).click();await bell.getByText('Off.').waitFor();await bell.getByRole('button',{name:'Turn on'}).click();await bell.getByText('You get a message').waitFor();
+  await page.setViewportSize({width:390,height:740});assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));await shot('30-settings-small');
+  assert.deepEqual(errors,[]);console.log('Plugin, full autonomy, discussion, helper, message options, plan, goal, alerts, chat search, deleting and schedules passed');
  }catch(error){await shot('failed');console.log(errors,await page.textContent('#notice'));throw error}finally{await browser.close()}
 })().catch(error=>{console.error(error);process.exit(1)});

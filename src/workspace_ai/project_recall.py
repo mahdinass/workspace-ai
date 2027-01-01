@@ -51,21 +51,25 @@ def mark(run,passage):
 
 
 def reviewed(store,project,current):
+    from . import workspace
     with store.ledger.transaction() as db:
-        return db.execute("""SELECT r.id,json_extract(g.payload,'$.text'),json_extract(a.payload,'$.summary'),date(a.ts,'unixepoch')
+        workspace.setup(db)
+        return db.execute(f"""SELECT r.id,json_extract(g.payload,'$.text'),json_extract(a.payload,'$.summary'),date(a.ts,'unixepoch')
             FROM runs r JOIN journal g ON g.run=r.id AND g.event='goal'
             JOIN journal a ON a.run=r.id AND (a.event='goal_answer' AND r.status='answered' OR a.event='milestone_done')
-            WHERE r.project=? AND r.id!=?
+            WHERE r.project=? AND r.id!=? AND r.id NOT IN ({workspace.GONE_RUNS})
             AND json_extract(g.payload,'$.memory_scope') IS NOT NULL ORDER BY a.seq DESC LIMIT 200""",
             (project,current)).fetchall()
 
 
 def notes(store,project,current,terms,limit=4):
     """The owner's earlier corrections, so they do not have to repeat them."""
+    from . import workspace
     with store.ledger.transaction() as db:
-        rows=db.execute("""SELECT j.payload FROM journal j JOIN runs r ON r.id=j.run
+        workspace.setup(db)
+        rows=db.execute(f"""SELECT j.payload FROM journal j JOIN runs r ON r.id=j.run
             JOIN journal g ON g.run=r.id AND g.event='goal'
-            WHERE r.project=? AND r.id!=? AND j.event='steer'
+            WHERE r.project=? AND r.id!=? AND r.id NOT IN ({workspace.GONE_RUNS}) AND j.event='steer'
             AND json_extract(g.payload,'$.memory_scope') IS NOT NULL ORDER BY j.seq DESC LIMIT 60""",(project,current)).fetchall()
     found=[]
     for raw, in rows:

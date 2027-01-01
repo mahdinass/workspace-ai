@@ -30,7 +30,7 @@ const persist=(key,value)=>{try{sessionStorage.setItem('workspace-v2-'+key,value
 const themePref=()=>{try{return localStorage.getItem('workspace-theme')}catch{return null}};
 document.documentElement.dataset.theme=themePref()||'light';
 
-function message(text,error=false){$('notice').hidden=!text;$('notice').textContent=text;$('notice').classList.toggle('error',error)}
+function message(text,error=false,action=null){$('notice').hidden=!text;$('notice').textContent=text;$('notice').classList.toggle('error',error);if(action)$('notice').append(' ',action)}
 async function api(path,body){
   const response=await fetch(path,{method:body===undefined?'GET':'POST',headers:{Authorization:'Bearer '+token,...(body===undefined?{}:{'Content-Type':'application/json'})},body:body===undefined?undefined:JSON.stringify(body)});
   if(response.status===401){lock();throw Error('Session locked. Reconnect to continue.')}
@@ -51,7 +51,7 @@ function showBreadcrumb(){$('breadcrumb').textContent=projectData?.manifest.proj
 
 function chooseView(next){
   if(!pages[next])return;
-  if(next!==view)closeActivityDetail();
+  if(next!==view){closeActivityDetail();if(!$('notice').classList.contains('error'))message('')}
   view=next;persist('view',view);
   document.querySelectorAll('[data-page]').forEach(el=>el.hidden=el.dataset.page!==view);
   document.querySelectorAll('[data-view]').forEach(el=>{el.classList.toggle('selected',el.dataset.view===view);if(el.dataset.view===view)el.setAttribute('aria-current','page');else el.removeAttribute('aria-current')});
@@ -110,20 +110,21 @@ async function connect(){
     await changeProject(pid,stored('conversation'),stored('run'));
     chooseView(pages[stored('view')]?stored('view'):'chat');
     clearInterval(timer);timer=setInterval(()=>{if(!document.hidden)poll()},2500);
+    seenAlerts=null;clearInterval(alertTimer);await checkAlerts();alertTimer=setInterval(checkAlerts,4000);
   }catch(error){$('login-error').textContent=error.message;token=''}
 }
 $('login-form').onsubmit=e=>{e.preventDefault();connect()};
 async function lock(){
   if(token){const old=token;token='';try{await fetch('/command',{method:'POST',headers:{Authorization:'Bearer '+old,'Content-Type':'application/json'},body:JSON.stringify({op:'operator_lock'})})}catch{}}
   if(typeof window.lockLocalSession==='function'){await window.lockLocalSession();location.reload();return}
-  token='';clearInterval(timer);clearInterval(providerTimer);setNavigation(false);$('app').hidden=true;$('signin').hidden=false;$('key').value='';$('key').focus();
+  token='';clearInterval(timer);clearInterval(alertTimer);clearInterval(providerTimer);setNavigation(false);$('app').hidden=true;$('signin').hidden=false;$('key').value='';$('key').focus();
   clear($('capability-card'));
   projects=[];pid=cid=rid='';projectData=operations=null;attachments=[];providers=[];lastPoll='';memoryGeneration++;memorySearching=false;closeActivityDetail();
   for(const id of ['chat-content','history','inspector-content','activity-view','event-detail','provider-list','model-list','usage-agents','usage-project','remembered','routing-card','strategy-card','memory-results','files-list','file-preview','project-config'])clear($(id));
 }
 $('lock').onclick=lock;
 async function changeProject(project,conversation='',run=''){
-  pid=project;pickedMode='';cid='';rid='';mapAgent='';projectData=null;operations=null;attachments=[];routingDirty=false;lastPoll='';activityAgent='';memoryGeneration++;memorySearching=false;closeActivityDetail();
+  found=null;$('chat-search').value='';pid=project;pickedMode='';cid='';rid='';mapAgent='';projectData=null;operations=null;attachments=[];routingDirty=false;lastPoll='';activityAgent='';memoryGeneration++;memorySearching=false;closeActivityDetail();
   $('send').disabled=true;$('attach-file').disabled=true;$('recall').disabled=true;$('gate').textContent='Checking project access';
   persist('project',pid);persist('conversation','');persist('run','');
   $('memory-query').value='';renderMemoryEmpty();$('file-preview').hidden=true;$('message').value='';clear($('event-detail'));$('event-detail').hidden=true;
@@ -137,14 +138,74 @@ async function changeProject(project,conversation='',run=''){
   if(view==='models')await loadProviders();
 }
 $('project').onchange=()=>safe(()=>changeProject($('project').value));
+// ---- Alerts. Windows shows them while the owner looks at something else.
+let seenAlerts=null,alertTimer=null,alertsOn=true;
+const canNotify=()=>'Notification' in window&&Notification.permission==='granted';
+async function checkAlerts(){
+  if(!token)return;
+  let data;try{data=await api('/alerts')}catch{return}
+  alertsOn=data.on;const fresh=seenAlerts?data.items.filter(a=>!seenAlerts.has(a.id)):[];seenAlerts=new Set(data.items.map(a=>a.id));
+  if(!alertsOn)return;
+  const away=document.hidden||!document.hasFocus();
+  for(const item of fresh.slice(0,3)){
+    if(away){document.title='● '+item.title;if(canNotify()){const note=new Notification(item.title,{body:item.text,tag:item.id});note.onclick=()=>{window.focus();note.close();openAlert(item)}}}
+    else if(item.project!==pid||item.conversation!==cid)message(item.title+': '+item.text,false,button('Open',()=>openAlert(item),'quiet'));
+  }
+}
+function openAlert(item){message('');safe(async()=>{
+  if(!item.conversation){if(item.project&&item.project!==pid)await changeProject(item.project);chooseView(item.run?'activity':'settings');return}
+  if(item.project!==pid){await changeProject(item.project,item.conversation,item.run||'');chooseView('chat')}else await selectConversation(item.conversation);
+})}
+addEventListener('focus',()=>{document.title='Workspace AI'});
+function alertCard(){
+  const asks='Notification' in window&&Notification.permission==='default',blocked='Notification' in window&&Notification.permission==='denied';
+  const note=!alertsOn?'Off.':asks?'This browser has to allow them first.':blocked?'This browser blocks them. Allow notifications for this address in its settings.':'You get a message from Windows when work is done or needs you while you look at something else.';
+  return add(node('div','card setting'),add(node('div','grow'),node('h2','','Alerts'),node('p','muted',note)),
+    button(!alertsOn?'Turn on':asks?'Allow alerts':'Turn off',()=>safe(async()=>{
+      if(alertsOn&&asks){await Notification.requestPermission();renderSettings();return}
+      if(!alertsOn&&'Notification' in window&&Notification.permission==='default')await Notification.requestPermission();
+      alertsOn=(await command({op:'alerts',project:pid,on:!alertsOn})).on;renderSettings();
+    })));
+}
+// ---- Finding, naming and deleting chats
+let found=null,searchTimer=null;
+$('chat-search').oninput=()=>{clearTimeout(searchTimer);searchTimer=setTimeout(searchChats,200)};
+$('chat-search').onkeydown=event=>{if(event.key==='Escape'&&$('chat-search').value){event.preventDefault();endSearch()}};
+function endSearch(){$('chat-search').value='';found=null;renderSidebar()}
+const searchChats=()=>safe(async()=>{
+  const query=$('chat-search').value.trim(),project=pid;if(!query){found=null;renderSidebar();return}
+  const {chats}=await command({op:'chat_search',project,query});if(pid===project&&$('chat-search').value.trim()===query){found=chats;renderSidebar()}
+});
+function chatOptions(chat){
+  const project=pid,name=node('input');name.value=chat.title;name.maxLength=100;
+  const remove=button('Delete chat',()=>{$('confirm-dialog').close();safe(async()=>{
+    await command({op:'chat_delete',project,conversation:chat.id});if(pid!==project)return;
+    if(found)found=found.filter(c=>c.id!==chat.id);
+    if(cid===chat.id)await selectConversation('');else await poll(true);
+    message('“'+chat.title+'” is deleted.',false,button('Undo',()=>safe(async()=>{await command({op:'chat_restore',project,conversation:chat.id});if(pid===project){await poll(true);await selectConversation(chat.id)}}),'quiet'));
+  })},'danger');
+  confirmAction('This chat',add(node('div','stack'),add(node('label','','Name'),name),add(node('div','setting'),node('p','small muted','Deleting takes it out of your chats, and agents no longer read it. Files that were made stay. You can bring it back under Settings, Advanced.'),remove)),
+    'Save name',async()=>{await command({op:'chat_rename',project,conversation:chat.id,title:name.value});if(found)await searchChats();await poll(true)});
+  name.onkeydown=event=>{if(event.key==='Enter'){event.preventDefault();$('confirm-action').click()}};name.select();
+}
+$('deleted-chats').onclick=()=>{
+  const project=pid;$('choice-title').textContent='Deleted chats';$('choice-error').textContent='';clear($('choice-content'),node('p','muted','Loading…'));$('choice-dialog').showModal();
+  command({op:'chat_deleted',project}).then(({chats})=>clear($('choice-content'),chats.length?add(node('ul','plugin-list'),...chats.map(c=>{
+    const back=button('Bring back',async()=>{back.disabled=true;try{await command({op:'chat_restore',project,conversation:c.id});row.remove();await poll(true)}catch(error){back.disabled=false;$('choice-error').textContent=error.message}},'quiet');
+    const row=add(node('li'),add(node('div','grow'),node('strong','',c.title),node('span','muted small','Deleted '+formatTime(c.at))),back);return row})):node('p','muted','None.'))).catch(error=>{clear($('choice-content'));$('choice-error').textContent=error.message});
+};
 function renderSidebar(){
   selectOptions($('project'),projects.length?projects.map(p=>[p,p]):[['','No projects']],pid);$('project').disabled=!projects.length;
   $('new-chat').disabled=!pid;
-  const rows=projectData?.conversations||[];
+  const rows=projectData?.conversations||[];$('chat-search').hidden=rows.length<2&&!found;
+  if(found){clear($('history'),...(found.length?found.map(c=>{const el=button('',async()=>{endSearch();await selectConversation(c.id);if(c.message)showMessage(c.message)},c.id===cid?'selected found':'found');return add(el,node('span','chat-name',c.title),c.text?node('span','muted small found-text',c.text):null)}):[node('p','small muted','No chat has these words.')]));return}
+  const focused=document.activeElement?.dataset?.chat;
   const choices=rows.map(c=>{const el=button('',()=>selectConversation(c.id),c.id===cid?'selected':''),day=new Date(c.created*1000);
-    return add(el,c.room?add(node('span','chat-kind'),icon('talk'),node('span','sr-only','Discussion')):null,node('span','chat-name',c.title),c.created>1e6?node('time','',day.toDateString()===new Date().toDateString()?day.toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}):day.toLocaleDateString([],{day:'numeric',month:'short'})):null)});
+    const more=button('⋯',()=>chatOptions(c),'chat-more');more.dataset.chat=c.id;more.title='Rename or delete';more.setAttribute('aria-label','Rename or delete '+c.title);
+    el.classList.add('chat-open');return add(node('div','chat-row'),add(el,c.room?add(node('span','chat-kind'),icon('talk'),node('span','sr-only','Discussion')):null,node('span','chat-name',c.title),c.created>1e6?node('time','',day.toDateString()===new Date().toDateString()?day.toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}):day.toLocaleDateString([],{day:'numeric',month:'short'})):null),more)});
   if(projectData?.legacy.length)choices.push(button('Earlier messages',()=>selectConversation('legacy'),cid==='legacy'?'selected':''));
   clear($('history'),...(choices.length?choices:[node('p','small muted',pid?'Your chats appear here.':'Create a project to begin.')]));
+  if(focused)$('history').querySelector('[data-chat="'+focused+'"]')?.focus();
 }
 async function selectConversation(id){cid=id;pickedMode='';persist('conversation',cid);attachments=[];lastPoll='';chooseView('chat');await safe(()=>poll(true));await followConversation()}
 // Show the newest run of the conversation that is open, not of one opened earlier.
@@ -178,7 +239,7 @@ async function poll(force=false){
     $('operator-button').textContent=ops.access.routes?'Change what they may do':'Turn on agents';
     $('operator-lock').hidden=!ops.operator?.can_lock&&!ops.operator?.remembered;
     const stalled=ops.attached&&ops.events?.length&&Date.now()/1000-ops.events.at(-1).at>90;
-    const signature=JSON.stringify([data?.conversations,data?.runs,data?.conversation,data?.legacy,data?.routing,ops.status,ops.stage,ops.attached,ops.events,ops.decisions,ops.access,ops.operator,ops.quota_waits,stalled,ops.forecasts]);
+    const signature=JSON.stringify([data?.conversations,data?.runs,data?.conversation,data?.legacy,data?.routing,data?.schedules,ops.status,ops.stage,ops.attached,ops.events,ops.decisions,ops.access,ops.operator,ops.quota_waits,stalled,ops.forecasts]);
     if(force||lastPoll!==signature){renderSidebar();renderView(force);renderInspector();lastPoll=signature}
     // A discussion that turns into a goal goes on in the same chat, so the view goes along.
     const shown=data?.conversation?.runs.find(r=>r.id===rid),next=data?.conversation?.runs.at(-1);
@@ -309,7 +370,7 @@ function roomMessage(item){
   if(item.role==='room_note'){const note=node('p','room-note',item.text);return note}
   if(item.role==='room_helper')return helperMessage(item,projectData?.conversation?.runs?.find(r=>r.id===item.run));
   const plan=item.role==='room_plan',answer=item.role==='room_answer',name=voices[item.speaker]||'Model';
-  const body=add(node('div','grow'),add(node('div','room-name'),node('strong','',plan?'The plan':answer?'Conclusion':name),plan||answer?node('span','muted small','written by '+name):null),WorkspaceVisuals.markdown(item.text),brokenLinks(item));
+  const body=add(node('div','grow'),add(node('div','room-name'),node('strong','',plan?'The plan':answer?'Conclusion':name),plan||answer?node('span','muted small','written by '+name):item.apart?node('span','muted small','first answer, written without seeing the others'):null),WorkspaceVisuals.markdown(item.text),brokenLinks(item));
   if(item.pages?.length)body.append(add(node('details','goal-sources'),node('summary','',item.pages.length+(item.pages.length===1?' page read':' pages read')),WorkspaceVisuals.linkList(item.pages)));
   const el=add(node('article','message room-message'+(plan?' room-plan':answer?' room-plan room-answer':'')),WorkspaceVisuals.logo(item.speaker),body);
   el.title=formatTime(item.at)+(item.model?', '+item.model:'');return withActions(el,item);
@@ -1544,8 +1605,37 @@ function renderSettings(){
   const allowed=grant?[profileNames[m.execution_profile||'research'],grant.open_web?'Search and read the web':null,grant.project_files?'Look through the project’s files':null,grant.experiments&&m.execution_profile==='implementation'?'Work with their own tools in a sealed copy':null,fullOn()?'Full autonomy: agents install and use plugins and packages themselves':null,autoOn()?'Auto mode: the orchestrator decides about file changes'+(fullOn()?'':' and downloads'):null,grant.browser_pages?.length?'Open '+grant.browser_pages.join(', '):null,grant.desktop_app?'Run '+grant.desktop_app+' in a separate copy':null,grant.recall_answers?'Reuse earlier answers from this project':null].filter(Boolean):[];
   clear(host,add(node('div','card setting'),add(node('div'),node('h2','',m.project.name),node('p','',m.objectives.problem_definition),about),edit),
     add(node('div','card setting'),add(node('div'),node('h2','','What agents may do'),node('p','muted',operations?accessNote(operations):''),(on||operations?.operator?.remembered)&&allowed.length?add(node('ul','info-list'),...allowed.map(x=>node('li','',x))):null,
-      operations?.operator?.reason?node('p','small muted',operations.operator.reason):null),add(node('div','toolbar'),change,$('operator-lock').hidden?null:off)),wishCard(),skillCard(),appCard(),pluginCard(),siteCard());
+      operations?.operator?.reason?node('p','small muted',operations.operator.reason):null),add(node('div','toolbar'),change,$('operator-lock').hidden?null:off)),scheduleCard(),alertCard(),wishCard(),skillCard(),appCard(),pluginCard(),siteCard());
 }
+// ---- Goals that start by themselves
+const weekdays=['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'];
+const rhythm=s=>(s.every==='day'?'Every day':s.every==='weekdays'?'Monday to Friday':s.every==='week'?'Every '+weekdays[s.day]:'Day '+s.day+' of every month')+' at '+s.at;
+function scheduleCard(){
+  const rows=(projectData.schedules||[]).map(s=>{
+    const state=!s.on?'Paused.':s.last?.waits?s.last.problem:'Next: '+formatTime(s.next)+'.'+(s.last?.problem?' Last time: '+s.last.problem:'');
+    return add(node('li'),add(node('div','grow'),node('strong','',s.text.slice(0,90)+(s.text.length>90?'…':'')),node('span','muted small',(s.kind==='room'?'Discussion. ':'')+rhythm(s)+'. '+state)),
+      s.chat&&projectData.conversations.some(c=>c.id===s.chat)?button('Open chat',()=>selectConversation(s.chat),'quiet'):null,button('Change',()=>openSchedule(s),'quiet'),
+      button(s.on?'Pause':'Turn on',()=>safe(async()=>{await command({op:'schedule_switch',project:pid,id:s.id,on:!s.on});await poll(true)}),'quiet'),
+      button('Remove',()=>confirmAction('Remove this schedule?',node('p','','It no longer starts. Its chat stays.'),'Remove',async()=>{await command({op:'schedule_remove',project:pid,id:s.id});await poll(true)}),'quiet'))});
+  return add(node('div','card setting'),add(node('div','grow'),node('h2','','Scheduled goals'),node('p','muted','Work that starts by itself at a set time.'),rows.length?add(node('ul','plugin-list'),...rows):null),button('Add',()=>openSchedule()));
+}
+function openSchedule(saved=null,text=''){
+  const project=pid,what=node('textarea'),kind=node('select'),every=node('select'),day=node('select'),at=node('input');
+  what.rows=4;what.maxLength=8000;what.value=saved?.text||text;what.placeholder='Look for new papers about field notes and sum up the best three.';at.type='time';at.value=saved?.at||'08:00';
+  selectOptions(kind,[['goal','A goal'],['room','A discussion']],saved?.kind||(!saved&&text&&roomMode()?'room':'goal'));
+  selectOptions(every,[['day','Every day'],['weekdays','Monday to Friday'],['week','Every week'],['month','Every month']],saved?.every||'week');
+  const dayLabel=add(node('label','','Day'),day),days=()=>{const week=every.value==='week';dayLabel.hidden=!['week','month'].includes(every.value);
+    selectOptions(day,week?weekdays.map((name,i)=>[String(i),name]):Array.from({length:31},(_,i)=>[String(i+1),String(i+1)]),String(saved&&saved.every===every.value&&saved.day!=null?saved.day:week?0:1))};
+  every.onchange=days;days();
+  confirmAction(saved?'Change the schedule':'Start on a schedule',add(node('div','stack'),add(node('label','','What should happen'),what),
+    add(node('div','schedule-when'),add(node('label','','As'),kind),add(node('label','','How often'),every),dayLabel,add(node('label','','Time'),at)),
+    node('p','small muted','It starts only while this dashboard is open. If it was closed or the computer slept, it starts once when you are back. It uses your subscriptions, and your saved approval turns on the agents without asking again.')),
+    saved?'Save':'Add schedule',async()=>{const body={op:'schedule_save',project,id:saved?.id,message:what.value,kind:kind.value,every:every.value,day:dayLabel.hidden?undefined:Number(day.value),at:at.value,approved:true};
+      if(!saved&&kind.value==='goal'&&['fast','thorough'].includes($('goal-mode').value))body.mode=$('goal-mode').value;if(saved)body.mode=saved.mode;
+      try{await command(body)}catch(error){openSchedule({...saved,text:body.message,kind:body.kind,every:body.every,day:body.day,at:body.at,id:saved?.id,mode:body.mode});throw error}
+      if(pid!==project)return;if(text&&$('message').value.trim()===text)$('message').value='';await poll(true);message(rhythm({every:body.every,day:body.day,at:body.at})+'. You find it under Settings.')});
+}
+$('plan-ahead').onclick=()=>{$('compose-more').open=false;if(pid)openSchedule(null,$('message').value.trim())};
 function wishCard(){
   const text=projectData.instructions||'';
   const edit=button(text?'Change':'Write them',()=>{

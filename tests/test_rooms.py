@@ -83,15 +83,15 @@ def ended(d,rid,status="answered"):
 
 
 def test_everyone_speaks_then_reacts_until_the_owner_is_asked(room):
-    room.script=lambda me,prompt,n:{4:"ChatGPT, that is wrong.\n\nNEXT: Gemini",5:"I agree with Claude.\n**NEXT: owner**"}.get(n,f"{me}: view {n}\nNEXT: Claude")
+    room.script=lambda me,prompt,n:{4:"Claude, that is wrong.\n\nNEXT: Gemini",5:"I agree with ChatGPT.\n**NEXT: owner**"}.get(n,f"{me}: view {n}\nNEXT: Claude")
     rid=room.say("How could we use the field notes?")
     ended(room,rid)
-    # Three first views, then the named reactions, then the owner.
-    assert room.spoken()==["codex","claude","agy","claude","agy"]
+    # Three first views, then someone compares them, then the named reaction, then the owner.
+    assert room.spoken()==["codex","claude","agy","codex","agy"]
     texts=[m["text"] for m in room.messages()]
-    assert texts[1]=="view 1" and texts[4]=="ChatGPT, that is wrong." and texts[5]=="I agree with Claude."
+    assert texts[1]=="view 1" and texts[4]=="Claude, that is wrong." and texts[5]=="I agree with ChatGPT."
     last=room.prompts[-1][1]["conversation"]
-    assert [r["who"] for r in last]==["Owner","ChatGPT","Claude","Gemini","Claude"]
+    assert [r["who"] for r in last]==["Owner","ChatGPT","Claude","Gemini","ChatGPT"]
     # Talking is cheap: the small models, medium effort and no web.
     assert not any(web for _,_,web in room.prompts)
     assert {req.model for req,_,_ in room.prompts}=={"gpt-7-mini","claude-sonnet-5-6","gemini-flash"}
@@ -126,11 +126,11 @@ def test_a_discussion_pauses_by_itself_and_can_go_on(room):
 
 
 def test_nobody_answers_their_own_last_message(room):
-    room.script=lambda me,prompt,n:f"{me} {n}\nNEXT: "+("Claude" if n==3 else "owner")
+    room.script=lambda me,prompt,n:f"{me} {n}\nNEXT: "+("Claude" if n==4 else "owner")
     ended(room,room.say("Ideas?"))
-    assert room.spoken()==["codex","claude","agy","claude"]
+    assert room.spoken()==["codex","claude","agy","codex","claude"]
     ended(room,room.say(go_on=True))
-    assert room.spoken()[4:]==["agy","codex","claude"]  # Claude's turn to open, but Claude spoke last.
+    assert room.spoken()[5:]==["agy","codex","claude"]  # Claude's turn to open, but Claude spoke last.
 
 
 def test_the_owner_joins_in_while_they_talk(room):
@@ -448,12 +448,12 @@ def test_a_broken_plugin_is_explained(room,tmp_path):
 def test_reply_pin_and_rate_reach_the_models(room):
     room.script=lambda me,prompt,n:f"{me} {n}\nNEXT: owner"
     ended(room,room.say("Ideas?"))
-    codex,claude,_=[m for m in room.messages() if m["role"]=="room_message"]
+    codex,claude,*_=[m for m in room.messages() if m["role"]=="room_message"]
     room.call("room_mark",conversation=room.cid,message=codex["id"],pin=True)
     assert room.call("room_mark",conversation=room.cid,message=codex["id"],vote="up")==dict(message=codex["id"],pin=True,vote="up")
     room.call("room_mark",conversation=room.cid,message=claude["id"],vote="down")
     ended(room,room.say("Why this one?",reply_to=claude["id"]))
-    assert room.spoken()[3]=="claude" and len(room.spoken())==4        # The author answers.
+    assert room.spoken()[4]=="claude" and len(room.spoken())==5        # The author answers.
     said=room.prompts[-1][1]["conversation"]
     assert said[1]["pinned"] and said[1]["owner_reaction"]=="likes this" and said[2]["owner_reaction"]=="does not like this"
     assert said[-1]["replies_to"]=="Claude: Claude 2" and "react to messages" in room.prompts[-1][1]["policy"]
@@ -569,7 +569,7 @@ def test_a_talk_with_a_helper_is_not_checked_again(room,monkeypatch):
     assert [m["kind"] for m in room.messages() if m["role"]=="room_helper"]==["research"]
     asked,*others=[p for r,p,_ in room.prompts if "question" not in p and ("your_helpers_found" in p or "helpers_found" in p)]
     assert "helpers_found" not in asked and asked["your_helpers_found"][0]["question"]=="What exists?"      # Nothing is sent twice.
-    assert len(others)>2 and all(p["helpers_found"][0]["answer"].startswith("It exists already") for p in others)
+    assert len(others)>1 and all(p["helpers_found"][0]["answer"].startswith("It exists already") for p in others)
     assert room.messages()[-1]["role"]=="room_answer"
 
 
@@ -609,3 +609,31 @@ def test_a_tool_outside_the_system_stops_everything_and_the_chat_says_why(room):
     assert "cancelled" in wait(room.ctl,run)
     said=" ".join(m["text"] for m in room.messages())
     assert "had not given it" in said and "subscription" not in said
+
+
+def test_first_answers_are_written_without_seeing_the_others(room):
+    room.script=lambda me,prompt,n:("HELP research: How high?" if n==1 else f"Helper secret {n}" if prompt["assignment"]["id"].startswith("room-help")
+                                   else f"{me} thinks {n}.\nNEXT: owner")
+    ended(room,room.say("Which tide table is best?"))
+    asked=[(q.provider,p) for q,p,_ in room.prompts if not q.task.startswith("room-help")]
+    assert [s for s,_ in asked]==["codex","codex","claude","agy","codex"]
+    for speaker,prompt in asked[:4]:
+        assert [r["who"] for r in prompt["conversation"]]==["Owner"] and "cannot see their answers" in prompt["your_turn"]
+        assert "thinks" not in json.dumps(prompt["conversation"]) and (speaker=="codex" or "Helper secret" not in json.dumps(prompt))
+    # Then someone has to compare, although everybody wanted to hand over to the owner.
+    last=asked[4][1]
+    assert [r["who"] for r in last["conversation"]]==["Owner","ChatGPT","Claude","Gemini"] and "Compare them" in last["your_turn"] and last["helpers_found"]
+    assert [m.get("apart") for m in room.messages() if m["role"]=="room_message"]==[True,True,True,None]
+    # Later messages are an ordinary conversation, until the owner asks for separate answers again.
+    before=len(room.prompts)
+    ended(room,room.say("And for Oslo?"))
+    assert "cannot see their answers" not in room.prompts[before+1][1]["your_turn"]
+    before=len(room.prompts)
+    ended(room,room.say("Please judge this independently: is 2 metres right?"))
+    assert all("cannot see their answers" in p["your_turn"] for _,p,_ in room.prompts[before:before+3])
+
+
+def test_one_model_alone_just_answers(room):
+    room.script=lambda me,prompt,n:"Yes.\nNEXT: owner"
+    ended(room,room.say("Claude, is it noon?"))
+    assert room.spoken()==["claude"] and "apart" not in room.messages()[-1]

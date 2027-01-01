@@ -36,6 +36,7 @@ class DashboardAuthority:
         self.enabled = type(controller.policy) is LockedPolicy
         self.draft = None
         self.release = None
+        self.closing = False
         self.ledger = controller.store.ledger
 
     def profile(self, db, project):
@@ -425,6 +426,7 @@ class DashboardAuthority:
             return dict(unlocked=True, expires=None if current.durable else policy.expires)
 
     def lock(self,*,forget=False,project=None,closing=False):
+        self.closing = self.closing or closing
         with self.ctl.lock:
             self.draft = None
             if forget:

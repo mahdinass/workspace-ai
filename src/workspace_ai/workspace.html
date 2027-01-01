@@ -34,6 +34,7 @@
       <div class="brand"><span class="mark">✳</span><span>Workspace AI</span><button id="close-nav" class="quiet mobile" aria-label="Close navigation">×</button></div>
       <button class="new" id="new-chat">New chat</button>
       <div class="project-pick"><select id="project" aria-label="Active project"></select><button id="new-project" class="quiet" aria-label="Create project" title="Create project">＋</button></div>
+      <input type="search" id="chat-search" class="chat-search" placeholder="Search chats" aria-label="Search chats" maxlength="200" autocomplete="off" hidden>
       <div id="history" class="history" aria-label="Conversations"></div>
       <details class="side-more" id="more"><summary>More</summary>
         <nav aria-label="Workspace navigation" id="navigation">
@@ -66,7 +67,7 @@
                 <div id="reply-to" class="reply-to" hidden></div>
                 <form id="composer" class="composer">
                   <label class="sr-only" for="message">Message the coordinator</label><textarea id="message" rows="3" maxlength="8000" placeholder="Describe what you want done…"></textarea>
-                  <div class="compose-toolbar"><details id="compose-more" class="compose-more"><summary aria-label="Attach a file or choose how agents respond" title="Attach a file or choose how agents respond">＋</summary><div class="compose-menu"><button type="button" class="quiet" id="attach-file">Attach a file</button><label class="small" id="goal-mode-label">How to respond<select id="goal-mode"><option value="auto">Decide for me</option><option value="discuss">Discuss the plan first</option><option value="fast">Fast</option><option value="thorough">Thorough</option><option value="chat">Answer only</option></select></label></div></details><div id="chat-mode" class="mode-switch" role="group" aria-label="What this chat is for" hidden><button type="button" data-mode="goal">Goal</button><button type="button" data-mode="room">Discussion</button></div><label class="brief-switch" id="brief-switch" title="When this is off, agents in this chat do not read the saved description of this project." hidden><input type="checkbox" id="use-brief" checked>Project brief</label><span class="grow"></span><button type="button" id="stop-goal" class="stop" hidden>Stop</button><button class="primary send" id="send" type="submit" aria-label="Send message">↑</button></div>
+                  <div class="compose-toolbar"><details id="compose-more" class="compose-more"><summary aria-label="Attach a file or choose how agents respond" title="Attach a file or choose how agents respond">＋</summary><div class="compose-menu"><button type="button" class="quiet" id="attach-file">Attach a file</button><button type="button" class="quiet" id="plan-ahead">Start this on a schedule</button><label class="small" id="goal-mode-label">How to respond<select id="goal-mode"><option value="auto">Decide for me</option><option value="discuss">Discuss the plan first</option><option value="fast">Fast</option><option value="thorough">Thorough</option><option value="chat">Answer only</option></select></label></div></details><div id="chat-mode" class="mode-switch" role="group" aria-label="What this chat is for" hidden><button type="button" data-mode="goal">Goal</button><button type="button" data-mode="room">Discussion</button></div><label class="brief-switch" id="brief-switch" title="When this is off, agents in this chat do not read the saved description of this project." hidden><input type="checkbox" id="use-brief" checked>Project brief</label><span class="grow"></span><button type="button" id="stop-goal" class="stop" hidden>Stop</button><button class="primary send" id="send" type="submit" aria-label="Send message">↑</button></div>
                 </form>
                 <p id="compose-hint" class="compose-hint">Agents work until the goal is reached.</p>
               </div>
@@ -111,6 +112,7 @@
             <div id="project-config"></div>
             <details id="more-settings" class="page-more"><summary>Advanced</summary>
               <div id="saved-brief"></div>
+              <div class="card setting"><div><h2>Deleted chats</h2><p class="muted">Agents no longer read them. You can bring them back.</p></div><button id="deleted-chats">Show</button></div>
               <div class="card setting"><div><h2>Control room</h2><p class="muted">Every technical setting, manual memory work and diagnostics.</p></div><a class="button" href="/advanced">Open</a></div>
               <div class="card setting"><div><h2>Stop everything</h2><p class="muted">Tells all agents in all projects to stop now. A question already sent to a model may still finish.</p></div><button class="danger" id="emergency">Stop all agents</button></div>
             </details>

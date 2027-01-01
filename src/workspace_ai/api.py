@@ -18,7 +18,7 @@ from .memory import Memory
 from .resources import sample
 from .context import MemoryItem
 from .providers import ROOT,STATE,inspect_provider
-from . import documents, workspace, intelligence, strategy, rooms, plugins, sites, native, apps, skills
+from . import documents, workspace, intelligence, strategy, rooms, plugins, sites, native, apps, skills, chats, schedules
 from .dashboard_authority import DashboardAuthority, ReviewError
 
 
@@ -116,10 +116,18 @@ def attach(app,authorize,controller=None,*,provider_reader=None,operator_reader=
             result=workspace.project_view(store,m,ctl.policy.candidates(m))
             if cid:
                 result["conversation"]=workspace.conversation(store,pid,cid)
+            result["schedules"]=schedules.listing(store,pid)
             result["files"]=workspace.files(store,m,checked_path(ROOT/"Projects",pid),rid or None)
             return result
         except (PermissionError,ValueError,KeyError,OSError):
             raise HTTPException(404,"Project or conversation unavailable") from None
+
+    @app.get("/alerts")
+    def alerts(request: Request):
+        authorize(request)
+        with store.ledger.transaction() as db:
+            on=skills.saved(db,"alerts",True)
+        return dict(on=on,items=chats.alerts(ctl)+schedules.alerts(store))
 
     @app.get("/provider-intelligence")
     def provider_intelligence(request: Request,pid:str=""):
@@ -198,6 +206,8 @@ def attach(app,authorize,controller=None,*,provider_reader=None,operator_reader=
                     stop.change("cancel")
             return {"signal":"cancel"}
         if op=="operator_lock":
+            if not b.get("project"):
+                clock.resting=True      # The window was locked, so nothing starts until the owner signs in again.
             return operator.lock(forget=bool(b.get('project')),project=b.get('project'))
         if op=="report":
             return store.report(b["run"])
@@ -230,6 +240,28 @@ def attach(app,authorize,controller=None,*,provider_reader=None,operator_reader=
             return operator.unlock(m,b)
         if op=="new_conversation":
             return {"id":workspace.create(store,m.project.id,b.get("title","New conversation"))}
+        if op=="chat_search":
+            return dict(chats=chats.search(store,m.project.id,b["query"]))
+        if op=="chat_rename":
+            return chats.rename(store,m.project.id,b["conversation"],b["title"])
+        if op=="chat_delete":
+            return chats.delete(ctl,m.project.id,b["conversation"])
+        if op=="chat_restore":
+            return chats.restore(store,m.project.id,b["conversation"])
+        if op=="chat_deleted":
+            return dict(chats=chats.deleted(store,m.project.id))
+        if op=="alerts":
+            if not isinstance(b["on"],bool):
+                raise ValueError
+            with store.ledger.transaction() as db:
+                skills.save(db,"alerts",b["on"])
+            return dict(on=b["on"])
+        if op=="schedule_save":
+            return schedules.save(store,m.project.id,b)
+        if op=="schedule_switch":
+            return schedules.switch(store,m.project.id,b["id"],b["on"])
+        if op=="schedule_remove":
+            return schedules.remove(store,m.project.id,b["id"])
         if op=="routing":
             return workspace.save_routing(store,m.project.id,b["routing"],ctl.policy.candidates(m))
         if op=="share_procedure":
@@ -425,3 +457,5 @@ def attach(app,authorize,controller=None,*,provider_reader=None,operator_reader=
                 f.write(text)
             return {"file":output.name}
         raise ValueError
+
+    clock=app.state.clock=schedules.Clock(ctl,operator,project,act)

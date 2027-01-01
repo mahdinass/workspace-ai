@@ -85,6 +85,7 @@ def application(secret, controller=None, *, provider_reader=None, operator_reade
     def read(request: Request):
         authorize(request)
         result=status()
+        app.state.clock.wake()      # The page asks for this once, when the owner signs in.
         if getattr(app.state,"offline_fixture",False):
             result["offline_fixture"]=True
         if app.state.operator.status(None)["unlocked"] or (controller is not None and

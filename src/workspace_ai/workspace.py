@@ -16,6 +16,9 @@ DEFAULT_ROUTING = {"mode":"adaptive","roles":{}}
 FIGURES={".png":"image/png",".jpg":"image/jpeg",".jpeg":"image/jpeg",".webp":"image/webp"}
 METADATA_ONLY={".pdf",".docx",".xlsx",".pptx",".parquet",".npy",".npz",".tif",".tiff",".svg",".gif",".bmp"}
 INBOX="attachments"     # Files the owner adds in the chat are copied here, inside the project.
+# Chats the owner deleted. They leave every list, and agents do not read them.
+GONE="SELECT conversation FROM chat_gone"
+GONE_RUNS=f"SELECT run FROM conversation_runs WHERE conversation IN ({GONE})"
 TEXT={".txt",".csv",".md",".py",".json",".yaml",".toml"}
 
 
@@ -24,6 +27,7 @@ def setup(db):
     db.execute("CREATE TABLE IF NOT EXISTS conversation_runs(run TEXT PRIMARY KEY, conversation TEXT REFERENCES conversations(id))")
     db.execute("CREATE TABLE IF NOT EXISTS room_runs(run TEXT PRIMARY KEY)")
     db.execute("CREATE TABLE IF NOT EXISTS chat_brief(conversation TEXT PRIMARY KEY, used INTEGER)")
+    db.execute("CREATE TABLE IF NOT EXISTS chat_gone(conversation TEXT PRIMARY KEY, at REAL)")
     db.execute("CREATE TABLE IF NOT EXISTS routing_choices(project TEXT PRIMARY KEY, body TEXT)")
     db.execute("CREATE TABLE IF NOT EXISTS run_routing(run TEXT PRIMARY KEY, body TEXT)")
 
@@ -40,7 +44,7 @@ def create(store, project, title):
 
 
 def require(db, project, cid):
-    if not db.execute("SELECT 1 FROM conversations WHERE id=? AND project=?",(cid,project)).fetchone():
+    if not db.execute(f"SELECT 1 FROM conversations WHERE id=? AND project=? AND id NOT IN ({GONE})",(cid,project)).fetchone():
         raise PermissionError("Conversation outside project")
 
 
@@ -86,7 +90,7 @@ def conversation(store, project, cid):
         messages.append(dict(role="operator" if owner else event,text=data if owner else data["summary"],at=at,run=rid,status=status,id=seq,
                              attachments=attachments.get(rid,[]) if event=="operator" else []))
         if event.startswith("room_"):
-            messages[-1].update({k:data[k] for k in ("speaker","model","pages","title","kind","helper","broken") if data.get(k)})
+            messages[-1].update({k:data[k] for k in ("speaker","model","pages","title","kind","helper","broken","apart") if data.get(k)})
     known={x["id"]:x for x in messages}
     helpers={(x["run"],x["helper"]):x for x in messages if x["role"]=="room_helper"}
     for event,rid,data in extra:
@@ -165,19 +169,19 @@ def project_view(store, m, candidates):
         setup(db)
         # A chat is a discussion while its latest entry is one. Turning its plan into a goal makes it a goal chat.
         conversations=[dict(id=cid,title=title,created=created,room=bool(room)) for cid,title,created,room in db.execute(
-            """SELECT id,title,created,(SELECT r.id IN (SELECT run FROM room_runs) FROM conversation_runs cr JOIN runs r ON r.id=cr.run
-               WHERE cr.conversation=conversations.id ORDER BY r.started DESC LIMIT 1) FROM conversations WHERE project=? ORDER BY created DESC""",(pid,))]
+            f"""SELECT id,title,created,(SELECT r.id IN (SELECT run FROM room_runs) FROM conversation_runs cr JOIN runs r ON r.id=cr.run
+               WHERE cr.conversation=conversations.id ORDER BY r.started DESC LIMIT 1) FROM conversations WHERE project=? AND id NOT IN ({GONE}) ORDER BY created DESC""",(pid,))]
         # A run is named after what the owner asked. Runs of the saved brief have no message.
         runs=[dict(id=rid,status=status,started=started,title=title or (room and "Discussion") or None,room=bool(room)) for rid,status,started,title,room in db.execute(
-            """SELECT id,status,started,(SELECT substr(json_extract(j.payload,'$'),1,160) FROM journal j
+            f"""SELECT id,status,started,(SELECT substr(json_extract(j.payload,'$'),1,160) FROM journal j
                WHERE j.run=runs.id AND j.event='operator' ORDER BY j.seq LIMIT 1),id IN (SELECT run FROM room_runs)
-               FROM runs WHERE project=? ORDER BY started DESC""",(pid,))]
+               FROM runs WHERE project=? AND id NOT IN ({GONE_RUNS}) ORDER BY started DESC""",(pid,))]
         remembered=[dict(kind=kind,run=rid,conversation=cid,text=text,at=at) for kind,rid,cid,text,at in db.execute(
-            """SELECT j.event,r.id,cr.conversation,substr(CASE j.event WHEN 'steer' THEN json_extract(j.payload,'$')
+            f"""SELECT j.event,r.id,cr.conversation,substr(CASE j.event WHEN 'steer' THEN json_extract(j.payload,'$')
                  ELSE json_extract(g.payload,'$.text') END,1,400),j.ts
                FROM journal j JOIN runs r ON r.id=j.run JOIN journal g ON g.run=r.id AND g.event='goal'
                LEFT JOIN conversation_runs cr ON cr.run=r.id
-               WHERE r.project=? AND (j.event='steer' OR j.event='goal_answer' AND r.status='answered')
+               WHERE r.project=? AND r.id NOT IN ({GONE_RUNS}) AND (j.event='steer' OR j.event='goal_answer' AND r.status='answered')
                AND json_extract(g.payload,'$.memory_scope') IS NOT NULL ORDER BY j.seq DESC LIMIT 100""",(pid,))]
         route=settings(db,pid)
         history=performance.summary(db,pid)
